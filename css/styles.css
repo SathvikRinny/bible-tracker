@@ -620,3 +620,14 @@ body { background: radial-gradient(1200px 500px at 50% -200px, var(--accent-soft
 .check-row .small { font-weight: 400; }
 .field input[type="time"] { max-width: 180px; }
 .visually-hidden { position: absolute !important; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Closable notices */
+.notice.closable { padding-right: 8px; }
+.notice > div { flex: 1; min-width: 0; }
+.notice-close {
+  flex: none; align-self: flex-start; width: var(--tap); height: var(--tap); margin: -8px -2px -8px 0;
+  display: grid; place-items: center; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer;
+}
+.notice-close:hover { background: rgba(127, 127, 127, .14); color: var(--fg); }
+.notice-close svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; margin: 0; }
+.notice .notice-close svg { stroke: currentColor; }

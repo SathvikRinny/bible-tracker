@@ -7,7 +7,7 @@
   var S = window.Schedule;
   var D = S.dates;
 
-  var APP_VERSION = '11';
+  var APP_VERSION = '12';
   var STORE_KEY = 'lamp.bible-tracker.v1';
   var DEFAULTS = { dailyTarget: 50, startDate: '2026-11-10', targetEnd: '2026-11-29', hardEnd: '2026-12-05', planType: 'lamp' };
   var MIN_PER_CHAPTER = 4;   // average reading time, used for estimates
@@ -208,23 +208,35 @@
     if (p.status === 'complete') return '';
     if (p.pastHardEnd) {
       return notice('bad', 'The ' + dayMonth(s.hardEnd) + ' limit has passed',
-        'All ' + plural(p.unreadCount, 'remaining chapter') + ' are on today’s list.');
+        esc('All ' + plural(p.unreadCount, 'remaining chapter') + ' are on today’s list. Change your pace in Settings to spread them out.'), 'past-limit');
     }
     if (p.overLimit) {
       return notice('bad', 'Daily target raised to ' + p.rate + ' chapters',
-        'At ' + p.base + ' a day the remaining ' + n(p.need) + ' chapters would run past ' + dayMonth(s.hardEnd) +
-        '. Reading ' + p.rate + ' a day keeps the finish on ' + short(p.finishDate) + '.');
+        esc('At ' + p.base + ' a day the remaining ' + n(p.need) + ' chapters would run past ' + dayMonth(s.hardEnd) +
+        '. Reading ' + p.rate + ' a day keeps the finish on ' + short(p.finishDate) + '.'), 'over-limit');
     }
     if (p.status === 'behind') {
       return notice('warn', plural(p.spilloverDays, 'spillover day') + ' added',
-        'At ' + p.base + ' a day you finish on ' + short(p.finishDate) + ', after the ' + dayMonth(s.targetEnd) +
-        ' target. The plan still ends by ' + dayMonth(s.hardEnd) + '.');
+        esc('At ' + p.base + ' a day you finish on ' + short(p.finishDate) + ', after the ' + dayMonth(s.targetEnd) +
+        ' target. The plan still ends by ' + dayMonth(s.hardEnd) + '.'), 'spillover');
     }
     return '';
   }
-  function notice(kind, title, body) {
-    return '<div class="notice ' + kind + '" role="note">' + (kind === 'info' ? ICON.info : ICON.alert) +
-      '<div><strong>' + esc(title) + '</strong><span>' + esc(body) + '</span></div></div>';
+  // `key` (optional) adds a close button; a closed notice stays hidden for the rest of the day.
+  function notice(kind, title, body, key) {
+    if (key && isDismissed(key)) return '';
+    return '<div class="notice ' + kind + (key ? ' closable' : '') + '" role="note">' + (kind === 'info' ? ICON.info : ICON.alert) +
+      '<div><strong>' + esc(title) + '</strong><span>' + body + '</span></div>' +
+      (key ? '<button type="button" class="notice-close" data-action="dismiss" data-key="' + key + '" aria-label="Hide this notice for today">' + ICON.close + '</button>' : '') + '</div>';
+  }
+  var DISMISS_KEY = 'lamp.dismissed.v1';
+  function dismissed() { try { return JSON.parse(localStorage.getItem(DISMISS_KEY) || '{}') || {}; } catch (e) { return {}; } }
+  function isDismissed(key) { return dismissed()[key] === todayStr(); }
+  function setDismissed(key, on) {
+    var d = dismissed(), today = todayStr();
+    Object.keys(d).forEach(function (k) { if (d[k] !== today) delete d[k]; });   // forget older days
+    if (on) d[key] = today; else delete d[key];
+    try { localStorage.setItem(DISMISS_KEY, JSON.stringify(d)); } catch (e) {}
   }
 
   function badge(kind, label) { return '<span class="badge ' + kind + '">' + esc(label) + '</span>'; }
@@ -304,11 +316,10 @@
     if (carriedIds.length) {
       var byDay = {};
       carriedIds.forEach(function (id) { (byDay[carried[id]] = byDay[carried[id]] || []).push(id); });
-      html += '<div class="notice info" role="note">' + ICON.info + '<div><strong>' +
-        plural(carriedIds.length, 'chapter') + ' carried over</strong><span>' +
+      html += notice('info', plural(carriedIds.length, 'chapter') + ' carried over',
         Object.keys(byDay).sort().map(function (d) {
           return esc(ranges(byDay[d])) + ' (left from ' + esc(short(d)) + ')';
-        }).join('; ') + '. They come first today, in reading order.</span></div></div>';
+        }).join('; ') + '. They come first today, in reading order.', 'carried');
     }
 
     if (t.kind === 'prestart') {
@@ -567,7 +578,7 @@
   function viewPrefs() {
     var s = state.settings;
     var html = '<div class="page-head"><p class="eyebrow">Your plan</p><h1 class="page-title">Settings</h1></div>';
-    if (!storageOk) html += notice('bad', 'Progress can’t be saved in this browser', 'Storage is blocked (private mode or site data turned off). Use Export to keep a copy of your progress.');
+    if (!storageOk) html += notice('bad', 'Progress can’t be saved in this browser', esc('Storage is blocked (private mode or site data turned off). Use Export to keep a copy of your progress.'));
     html += paceCard();
     html += reminderCard();
     html += '<details class="card advanced"' + (settingsError ? ' open' : '') + '><summary class="section-title">Set exact dates</summary><form class="form" id="settingsForm" novalidate>' +
@@ -944,6 +955,11 @@
         (document.querySelector("dialog[open]") || document.body).appendChild(link); link.click();
         setTimeout(function () { URL.revokeObjectURL(link.href); link.remove(); }, 1000);
         toast('Open the downloaded file to add the reminder to your calendar.');
+        break;
+      case 'dismiss':
+        var dkey = act.getAttribute('data-key');
+        setDismissed(dkey, true); render();
+        toast('Hidden for today', function () { setDismissed(dkey, false); render(); });
         break;
       case 'go-pace':
         location.hash = '#prefs';
