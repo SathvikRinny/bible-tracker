@@ -37,6 +37,7 @@
     return {
       version: 1,
       seed: Math.max(a.seed || 0, b.seed || 0),
+      setup: !!(a.setup || b.setup),
       read: read,
       stamps: stamps,
       settings: Object.assign({}, newer.settings),
@@ -97,7 +98,7 @@
 
   function payload(data) {
     return JSON.stringify({ app: 'lamp-bible-tracker', savedAt: new Date().toISOString(), version: 1,
-      seed: data.seed, settings: data.settings, settingsAt: data.settingsAt || 0, read: data.read, stamps: data.stamps || {} });
+      seed: data.seed, setup: data.setup !== false, settings: data.settings, settingsAt: data.settingsAt || 0, read: data.read, stamps: data.stamps || {} });
   }
 
   function createGist(token, data) {

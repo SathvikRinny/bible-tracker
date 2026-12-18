@@ -7,7 +7,7 @@
   var S = window.Schedule;
   var D = S.dates;
 
-  var APP_VERSION = '8';
+  var APP_VERSION = '9';
   var STORE_KEY = 'lamp.bible-tracker.v1';
   var DEFAULTS = { dailyTarget: 50, startDate: '2026-11-10', targetEnd: '2026-11-29', hardEnd: '2026-12-05' };
   var SESSIONS = {
@@ -31,10 +31,9 @@
   var settingsError = '';
   var lastRingPct = 0;
 
+  /* A brand-new device starts empty and shows the setup screen. */
   function seed() {
-    var read = {};
-    BD.preDone.forEach(function (id) { read[id] = 'pre'; });
-    return { version: 1, seed: 4, read: read, stamps: {}, settings: Object.assign({}, DEFAULTS), settingsAt: 0 };
+    return { version: 1, seed: 4, setup: false, read: {}, stamps: {}, settings: Object.assign({}, DEFAULTS), settingsAt: 0 };
   }
 
   function sanitize(obj) {
@@ -65,7 +64,9 @@
       if (valid[k] && isFinite(n) && n > 0) stamps[k] = n;
     });
     var settingsAt = Number(obj.settingsAt);
-    return { version: 1, seed: 4, read: read, stamps: stamps, settings: s, settingsAt: isFinite(settingsAt) && settingsAt > 0 ? settingsAt : 0 };
+    // Saves made before the setup screen existed belong to someone already reading.
+    var setup = obj.setup !== false;
+    return { version: 1, seed: 4, setup: setup, read: read, stamps: stamps, settings: s, settingsAt: isFinite(settingsAt) && settingsAt > 0 ? settingsAt : 0 };
   }
 
   function load() {
@@ -477,9 +478,9 @@
 
     html += '<section class="card settings-stack" aria-labelledby="resetTitle"><h2 class="section-title" id="resetTitle">Reset</h2>' +
       (confirmingReset
-        ? '<div class="confirm-box" role="alertdialog" aria-labelledby="resetQ"><p id="resetQ"><strong>Erase all ticks and settings?</strong> The tracker goes back to its starting point: Genesis to Deuteronomy, Psalms 1–20 and Matthew to Acts marked as read. Export first if you want a copy.</p>' +
+        ? '<div class="confirm-box" role="alertdialog" aria-labelledby="resetQ"><p id="resetQ"><strong>Erase all ticks and settings?</strong> The tracker starts again from the setup screen with nothing ticked. If sync is on, your other devices are cleared too. Export first if you want a copy.</p>' +
           '<div class="btn-row"><button type="button" class="btn danger solid" data-action="reset-confirm" data-focus="reset-confirm">Erase and reset</button><button type="button" class="btn" data-action="reset-cancel">Cancel</button></div></div>'
-        : '<p class="muted small">Start over from the original starting point.</p><div><button type="button" class="btn danger" data-action="reset" data-focus="reset">Reset progress</button></div>') +
+        : '<p class="muted small">Erase everything and set up a new plan.</p><div><button type="button" class="btn danger" data-action="reset" data-focus="reset">Reset progress</button></div>') +
       '</section>';
     html += '<p class="foot-note">Version ' + APP_VERSION + ' \u00b7 reading order from the earlier plan. Works offline once loaded.</p>';
     return html;
@@ -504,7 +505,7 @@
     var inDialog = active && active.closest && active.closest('dialog');
     var changedRoute = r !== currentRoute;
 
-    view.innerHTML = ROUTES[r](p);
+    view.innerHTML = !state.setup && r !== 'prefs' ? viewSetup() : ROUTES[r](p);
     view.classList.toggle('enter', changedRoute);
     currentRoute = r;
 
@@ -660,6 +661,7 @@
         connectSync(input ? input.value : '');
         break;
       case 'sync-now': syncNow(true); break;
+      case 'setup-sync': location.hash = '#prefs'; setTimeout(function () { var el = document.getElementById('syncToken'); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } }, 50); break;
       case 'sync-disconnect': disconnectSync(); break;
       case 'undo':
         var fn = undoFn; undoFn = null;
@@ -690,7 +692,79 @@
     toast('Settings saved. The plan has been rebuilt.');
   });
 
+  /* ---------------- First-time setup ---------------- */
+  var PACES = [
+    { id: 'year', days: 365, label: 'In a year' },
+    { id: 'half', days: 182, label: 'In 6 months' },
+    { id: 'q', days: 90, label: 'In 90 days' },
+    { id: 'month', days: 30, label: 'In 30 days' }
+  ];
+  var setupPick = { pace: 'year', daily: 50, start: null };
+
+  function setupPlan() {
+    var start = D.isDate(setupPick.start || '') ? setupPick.start : todayStr();
+    var pace = PACES.filter(function (x) { return x.id === setupPick.pace; })[0];
+    var daily = pace ? Math.ceil(BD.total / pace.days) : Math.max(1, Math.min(BD.total, Math.round(Number(setupPick.daily)) || 1));
+    var targetEnd = D.add(start, Math.ceil(BD.total / daily) - 1);
+    return { dailyTarget: daily, startDate: start, targetEnd: targetEnd, hardEnd: D.add(targetEnd, 6) };
+  }
+
+  function setupPreview() {
+    var s = setupPlan();
+    return n(BD.total) + ' chapters \u00b7 ' + s.dailyTarget + ' a day \u00b7 finish ' + long(s.targetEnd) + ' ' + s.targetEnd.slice(0, 4) +
+      '. Up to 6 extra days are allowed if you fall behind (until ' + short(s.hardEnd) + ').';
+  }
+
+  function viewSetup() {
+    var start = setupPick.start || todayStr();
+    var html = '<div class="page-head"><p class="eyebrow">Welcome</p><h1 class="page-title">Set up your reading plan</h1>' +
+      '<p class="page-sub">Choose how fast to read the whole Bible. The plan rebuilds itself every day, so you only tick what you read.</p></div>';
+    html += '<section class="card"><form class="form" id="setupForm" novalidate>' +
+      '<fieldset class="pace"><legend class="section-title">Finish the whole Bible</legend>' +
+      PACES.map(function (x) {
+        return '<label class="pace-opt"><input type="radio" name="pace" value="' + x.id + '"' + (setupPick.pace === x.id ? ' checked' : '') + '>' +
+          '<span><b>' + x.label + '</b><span class="muted small">' + Math.ceil(BD.total / x.days) + ' chapters a day</span></span></label>';
+      }).join('') +
+      '<label class="pace-opt"><input type="radio" name="pace" value="custom"' + (setupPick.pace === 'custom' ? ' checked' : '') + '>' +
+      '<span><b>My own pace</b><span class="muted small">Choose chapters a day</span></span></label></fieldset>' +
+      '<div class="field-row"><div class="field"' + (setupPick.pace === 'custom' ? '' : ' hidden') + ' id="dailyField"><label for="setupDaily">Chapters a day</label>' +
+      '<input id="setupDaily" type="number" inputmode="numeric" min="1" max="' + BD.total + '" value="' + setupPick.daily + '"></div>' +
+      '<div class="field"><label for="setupStart">Start date</label><input id="setupStart" type="date" value="' + start + '"></div></div>' +
+      '<p class="notice info" id="setupPreview" role="status">' + esc(setupPreview()) + '</p>' +
+      '<p class="muted small">Already read some books? After you start, tick them in the Books tab and the plan adjusts. You can change the pace any time in Settings.</p>' +
+      '<div><button type="submit" class="btn primary">Start my plan</button></div></form></section>';
+    html += '<section class="card settings-stack"><h2 class="section-title">Already using Lamp on another device?</h2>' +
+      '<p class="muted small">Connect sync with your GitHub token to bring your plan and progress here.</p>' +
+      '<div><button type="button" class="btn" data-action="setup-sync">Connect sync</button></div></section>';
+    return html;
+  }
+
+  function readSetupForm() {
+    var f = document.getElementById('setupForm');
+    if (!f) return;
+    var checked = f.querySelector('input[name="pace"]:checked');
+    setupPick.pace = checked ? checked.value : 'year';
+    setupPick.daily = f.querySelector('#setupDaily').value;
+    setupPick.start = f.querySelector('#setupStart').value;
+    f.querySelector('#dailyField').hidden = setupPick.pace !== 'custom';
+    document.getElementById('setupPreview').textContent = setupPreview();
+  }
+  document.addEventListener('input', function (e) { if (e.target.closest && e.target.closest('#setupForm')) readSetupForm(); });
+
+  document.addEventListener('submit', function (e) {
+    if (e.target.id !== 'setupForm') return;
+    e.preventDefault();
+    readSetupForm();
+    state.settings = setupPlan();
+    state.settingsAt = Date.now();
+    state.setup = true;
+    commit();
+    location.hash = '#today';
+    toast('Your plan is ready. Day 1 starts ' + short(state.settings.startDate) + '.');
+  });
+
   document.addEventListener('change', function (e) {
+    if (e.target.closest && e.target.closest('#setupForm')) { readSetupForm(); return; }
     if (e.target.id === 'importFile' && e.target.files && e.target.files[0]) {
       doImport(e.target.files[0]);
       e.target.value = '';
@@ -774,6 +848,13 @@
     }).then(function (remoteRaw) {
       var remote = remoteRaw && sanitize(remoteRaw);
       var merged = remote ? LampSync.merge(state, remote) : state;
+      if (remote && sync.first) {
+        // Joining an existing plan: keep that plan's settings, not this device's defaults.
+        merged.settings = Object.assign({}, remote.settings);
+        merged.settingsAt = Date.now();
+        merged.setup = true;
+      }
+      if (remote) sync.first = false;
       if (!LampSync.same(merged, state)) { state = merged; save(); render(); }
       if (!gistId) return LampSync.createGist(token, state).then(function (id) { gistId = id; });
       if (!remote || !LampSync.same(merged, remote)) return LampSync.writeGist(token, gistId, state);
@@ -798,6 +879,7 @@
     setSync('syncing');
     LampSync.whoAmI(token).then(function (login) {
       syncCfg = { token: token, login: login, gistId: null, lastSync: 0 };
+      sync.first = true;
       saveSyncCfg();
       return syncNow(false).then(function () {
         if (sync.status === 'ok') toast('Connected. This device now syncs with your other devices.');

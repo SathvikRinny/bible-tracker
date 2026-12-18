@@ -47,3 +47,9 @@ test('newer settings win, and merging is stable', () => {
   assert.ok(same(merge(m, b), m));
   assert.ok(same(merge(m, m), m));
 });
+
+test('joining an existing plan marks the device as set up', () => {
+  const fresh = { ...copy({}), setup: false };
+  const existing = { ...copy({ 'Gen.1': 'pre' }), setup: true };
+  assert.equal(merge(fresh, existing).setup, true);
+});

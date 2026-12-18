@@ -410,6 +410,13 @@ body::before {
 .confirm-box { display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: var(--r-md); background: var(--bad-soft); }
 .file-input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .settings-stack { display: flex; flex-direction: column; gap: 14px; }
+.pace { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.pace legend { margin-bottom: 10px; padding: 0; }
+.pace-opt { display: flex; gap: 10px; align-items: flex-start; min-height: var(--tap); padding: 12px 14px; border: 1.5px solid var(--line); border-radius: var(--r-md); cursor: pointer; transition: border-color .2s ease, background-color .2s ease; }
+.pace-opt:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.pace-opt input { margin-top: 4px; accent-color: var(--accent); width: 18px; height: 18px; flex: none; }
+.pace-opt > span { display: flex; flex-direction: column; gap: 2px; }
+#setupPreview { display: block; }
 .steps { margin: 0; padding-left: 1.3em; display: flex; flex-direction: column; gap: 6px; }
 .steps a { color: var(--accent); font-weight: 600; }
 code { font-size: .9em; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
