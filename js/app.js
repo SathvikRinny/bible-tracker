@@ -7,7 +7,7 @@
   var S = window.Schedule;
   var D = S.dates;
 
-  var APP_VERSION = '12';
+  var APP_VERSION = '13';
   var STORE_KEY = 'lamp.bible-tracker.v1';
   var DEFAULTS = { dailyTarget: 50, startDate: '2026-11-10', targetEnd: '2026-11-29', hardEnd: '2026-12-05', planType: 'lamp' };
   var MIN_PER_CHAPTER = 4;   // average reading time, used for estimates
