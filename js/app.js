@@ -7,7 +7,7 @@
   var S = window.Schedule;
   var D = S.dates;
 
-  var APP_VERSION = '13';
+  var APP_VERSION = '14';
   var STORE_KEY = 'lamp.bible-tracker.v1';
   var DEFAULTS = { dailyTarget: 50, startDate: '2026-11-10', targetEnd: '2026-11-29', hardEnd: '2026-12-05', planType: 'lamp' };
   var MIN_PER_CHAPTER = 4;   // average reading time, used for estimates
@@ -257,27 +257,21 @@
     var t = p.todayEntry;
     var st = S.streaks(state.read, p.today);
 
-    // Hero: the day, the streak and the big numbers at a glance.
+    // Hero: the day, the streak and the verse of the day; the big numbers sit on one quiet line.
+    var verse = window.LampVerses && LampVerses.forDate(p.today);
+    var pctAll = p.totalRead / p.total * 100;
     html += '<section class="hero" aria-labelledby="dayTitle"><div class="hero-top"><p class="eyebrow">' + esc(dayNumber(p.today)) + '</p>' +
       (st.current ? '<span class="streak-chip">' + ICON.flame + plural(st.current, 'day') + ' in a row</span>' : '') + '</div>' +
-      '<h1 class="hero-title" id="dayTitle">' + esc(long(p.today)) + '</h1>';
+      '<h1 class="hero-title" id="dayTitle">' + esc(long(p.today)) + '</h1>' +
+      (verse ? '<figure class="hero-verse"><blockquote>' + esc(verse.text) + '</blockquote><figcaption>' + esc(verse.ref) +
+        ' <span>' + esc(LampVerses.translation) + '</span></figcaption></figure>' : '');
     if (p.status !== 'complete') {
-      html += '<div class="hero-stats" role="list">' +
-        '<div role="listitem"><b class="num">' + n(p.unreadCount) + '</b><span>chapters left</span></div>' +
-        '<div role="listitem"><b class="num">' + p.rate + '</b><span>a day</span></div>' +
-        '<div role="listitem"><b>' + esc(dayMonth(p.finishDate)) + '</b><span>finish</span></div></div>' +
-        '<div class="hero-bar" role="progressbar" aria-label="Whole Bible" aria-valuemin="0" aria-valuemax="' + p.total + '" aria-valuenow="' + p.totalRead + '"><span style="width:' + (p.totalRead / p.total * 100).toFixed(2) + '%"></span></div>' +
-        '<p class="hero-note">' + Math.floor(p.totalRead / p.total * 100) + '% of the Bible read</p>';
+      html += '<div class="hero-bar" role="progressbar" aria-label="Whole Bible" aria-valuemin="0" aria-valuemax="' + p.total + '" aria-valuenow="' + p.totalRead + '"><span style="width:' + pctAll.toFixed(2) + '%"></span></div>' +
+        '<p class="hero-note"><span><b>' + Math.floor(pctAll) + '%</b> of the Bible read</span><span>' + n(p.unreadCount) + ' left, finish <b>' + esc(dayMonth(p.finishDate)) + '</b></span></p>';
     }
     html += '</section>';
 
     html += noticeFor(p);
-
-    var verse = window.LampVerses && LampVerses.forDate(p.today);
-    if (verse) {
-      html += '<figure class="verse"><span class="verse-label">Verse of the day</span><blockquote>' + esc(verse.text) + '</blockquote>' +
-        '<figcaption>' + esc(verse.ref) + ' <span>' + esc(LampVerses.translation) + '</span></figcaption></figure>';
-    }
 
     if (p.status === 'complete') {
       html += '<section class="card celebrate">' + ICON.lamp +
@@ -293,22 +287,22 @@
     var allDone = done === total;
 
     html += '<section class="card today-card' + (allDone ? ' is-done' : '') + '" aria-labelledby="todayTitle">';
-    html += '<div class="card-head"><div class="today-meta">' +
-      '<h2 class="card-title" id="todayTitle">' + (t.kind === 'prestart' ? 'Head start' : 'Today’s reading') + '</h2>' +
-      '<p class="muted small">' + esc(ranges(t.chapters)) + '</p></div>' +
-      badge(allDone ? 'done' : (t.kind === 'prestart' ? 'prestart' : 'today'), allDone ? 'Done' : (t.kind === 'prestart' ? 'Before the plan' : 'Today')) + '</div>';
+    html += '<div class="card-head"><h2 class="card-title" id="todayTitle">' + (t.kind === 'prestart' ? 'Head start' : 'Today’s reading') + '</h2>' +
+      '<span class="time-est">' + ICON.clock + minutes(total - done || total) + (allDone ? '' : ' left') + '</span></div>';
 
-    html += '<div><div class="today-count"><b class="num">' + done + '</b><span class="muted">of ' + total + ' chapters read</span>' +
-      '<span class="time-est">' + ICON.clock + minutes(total - done || total) + (allDone ? '' : ' left') + '</span></div>' +
+    html += '<div><div class="today-count"><b class="num">' + done + '</b><span class="muted">of ' + total + ' chapters read</span></div>' +
       '<div class="bar' + (allDone ? ' good' : '') + '" style="--w:' + pct + '%" role="progressbar" aria-label="Today’s progress" aria-valuemin="0" aria-valuemax="' + total + '" aria-valuenow="' + done + '"><span></span></div></div>';
 
     // What today's books are about (at most four, in reading order).
     var keys = [];
     t.chapters.forEach(function (id) { var k = BD.parseId(id).key; if (keys.indexOf(k) < 0) keys.push(k); });
     if (keys.length) {
-      html += '<ul class="intros" aria-label="About today’s books">' + keys.slice(0, 4).map(function (k) {
+      // Folded away unless the reader is on the first-time path.
+      var openAbout = aboutOpen !== null ? aboutOpen : state.settings.planType === 'beginner';
+      html += '<details class="about" id="aboutBooks"' + (openAbout ? ' open' : '') + '><summary>About ' + (keys.length === 1 ? esc(nameOf(keys[0])) : 'these books') + '</summary>' +
+        '<ul class="intros">' + keys.slice(0, 4).map(function (k) {
         return '<li><b>' + esc(nameOf(k)) + '</b> ' + esc(BD.intros[k] || '') + '</li>';
-      }).join('') + (keys.length > 4 ? '<li class="muted">and ' + plural(keys.length - 4, 'more book') + '</li>' : '') + '</ul>';
+      }).join('') + (keys.length > 4 ? '<li class="muted">and ' + plural(keys.length - 4, 'more book') + '</li>' : '') + '</ul></details>';
     }
 
     var carried = t.carried || {};
@@ -359,26 +353,26 @@
 
     html += noteCard(p.today, t.chapters);
 
-    var next = p.upcoming.slice(0, 3);
-    if (next.length) {
-      html += '<section class="card next-up" aria-labelledby="nextTitle"><div class="card-head"><h2 class="section-title" id="nextTitle">Coming up</h2>' +
-        '<a class="btn ghost" href="#plan">Full plan</a></div>' +
-        next.map(function (d) {
-          return '<div class="next-row"><span class="next-date">' + esc(short(d.date)) + '</span><span class="next-range">' + esc(ranges(d.chapters)) + '</span></div>';
-        }).join('') +
-        '<button type="button" class="btn ghost pace-link" data-action="go-pace">Change pace</button></section>';
-    }
+    // Tomorrow, in one line.
+    var tomorrow = p.upcoming[0];
+    html += '<nav class="next-line" aria-label="What’s next">' +
+      (tomorrow ? '<a href="#plan" class="next-link"><span class="muted small">Tomorrow, ' + esc(short(tomorrow.date)) + '</span><b>' + esc(ranges(tomorrow.chapters)) + '</b></a>' : '<span></span>') +
+      '<span class="next-actions"><a class="btn ghost" href="#plan">Full plan</a><button type="button" class="btn ghost" data-action="go-pace">Change pace</button></span></nav>';
     return html;
   }
 
   /* ---------------- Notes ---------------- */
+  var aboutOpen = null, notesOpen = null;   // what the reader opened or closed this session
   function noteCard(date, ids) {
     var note = state.notes[date];
-    return '<section class="card notes" aria-labelledby="notesTitle"><div class="card-head"><h2 class="section-title" id="notesTitle">Notes for today</h2>' +
-      '<span class="note-status muted small" id="noteStatus" aria-live="polite">' + (note && note.text ? 'Saved' : '') + '</span></div>' +
+    var has = !!(note && note.text.trim());
+    var open = notesOpen !== null ? notesOpen : has;
+    return '<details class="card notes" id="notesBox"' + (open ? ' open' : '') + '><summary><span class="section-title" id="notesTitle">' +
+      (has ? 'Your note for today' : 'Add a note for today') + '</span>' +
+      '<span class="note-status muted small" id="noteStatus" aria-live="polite">' + (has ? 'Saved' : '') + '</span></summary>' +
       '<label class="visually-hidden" for="noteText">Your notes for ' + esc(long(date)) + '</label>' +
       '<textarea id="noteText" data-date="' + date + '" rows="3" maxlength="5000" placeholder="What stood out to you? A verse, a question, a prayer…">' + esc(note ? note.text : '') + '</textarea>' +
-      '<p class="muted small">Saved as you type' + (syncCfg ? ' and synced to your devices.' : ' on this device.') + ' Past notes are on the Progress page.</p></section>';
+      '<p class="muted small">Saved as you type' + (syncCfg ? ' and synced to your devices.' : ' on this device.') + ' Past notes are on the Progress page.</p></details>';
   }
 
   var noteTimer = null;
@@ -1095,6 +1089,10 @@
     f.querySelector('#dailyField').hidden = setupPick.pace !== 'custom';
     document.getElementById('setupPreview').innerHTML = setupPreview();
   }
+  document.addEventListener('toggle', function (e) {
+    if (e.target.id === 'aboutBooks') aboutOpen = e.target.open;
+    if (e.target.id === 'notesBox') { notesOpen = e.target.open; if (e.target.open) { var t = document.getElementById('noteText'); if (t && !t.value) t.focus(); } }
+  }, true);
   document.addEventListener('input', function (e) {
     if (!e.target.closest) return;
     if (e.target.id === 'noteText') { saveNoteSoon(e.target); return; }

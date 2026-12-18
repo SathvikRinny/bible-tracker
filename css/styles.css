@@ -654,3 +654,45 @@ body { background: radial-gradient(1200px 500px at 50% -200px, var(--accent-soft
   .tabs a[aria-current="page"] svg { stroke-width: 2.1; }
   .tabs a:active { transform: scale(.96); }
 }
+
+/* ---------- Version 14: a calmer Today page ---------- */
+.hero { gap: 8px; }
+.hero-title { font-size: clamp(1.9rem, 8vw, var(--step-4)); }
+.hero-verse { margin: 6px 0 4px; padding-left: 14px; border-left: 2px solid color-mix(in srgb, var(--gold) 70%, transparent); }
+.hero-verse blockquote { margin: 0; font-family: var(--font-display); font-size: 1.12rem; line-height: 1.45; font-weight: 500; max-width: 60ch; }
+.hero-verse figcaption { margin-top: 4px; font-size: var(--step--1); font-weight: 700; }
+.hero-verse figcaption span { font-weight: 500; color: var(--hero-muted); margin-left: 4px; }
+.hero-bar { margin-top: 6px; }
+.hero-note { display: flex; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; }
+.hero-note b { color: var(--hero-fg); }
+
+.today-card .card-head { align-items: center; }
+.time-est { margin-left: 0; }
+
+/* Folding sections */
+.about summary, details.notes > summary {
+  list-style: none; cursor: pointer; min-height: var(--tap);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.about summary::-webkit-details-marker, details.notes > summary::-webkit-details-marker { display: none; }
+.about summary::after, details.notes > summary::after {
+  content: ""; flex: none; width: 9px; height: 9px; margin-right: 6px;
+  border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+  transform: rotate(45deg) translateY(-3px); transition: transform .2s ease;
+}
+.about[open] summary::after, details.notes[open] > summary::after { transform: rotate(-135deg) translate(-2px, -1px); }
+.about summary { color: var(--accent); font-weight: 700; font-size: var(--step--1); margin: -10px 0 -6px; }
+.about[open] summary { margin-bottom: 8px; }
+details.notes { display: block; }
+details.notes > summary { margin: -6px 0; }
+details.notes > summary .section-title { margin-right: auto; }
+details.notes[open] > summary { margin-bottom: 12px; }
+details.notes textarea { display: block; margin-bottom: 10px; }
+.note-status:empty { display: none; }
+
+/* Tomorrow, in one line */
+.next-line { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; padding: 2px 4px; }
+.next-link { display: flex; flex-direction: column; gap: 2px; min-width: 0; color: var(--fg); text-decoration: none; min-height: var(--tap); justify-content: center; }
+.next-link b { font-weight: 600; font-size: .95rem; overflow-wrap: anywhere; }
+.next-link:hover b { color: var(--accent); }
+.next-actions { display: flex; gap: 4px; margin-left: -12px; }
