@@ -8,7 +8,30 @@ Plain HTML, CSS and JavaScript. There is no backend and no build step.
 
 **Live app:** https://sathvikrinny.github.io/bible-tracker/
 
-## The plan
+## For new readers
+
+A device that opens Lamp for the first time starts blank. The setup screen
+asks **“Is this your first time reading the Bible?”**
+
+- **Yes:** a gentle, story-first path. It starts with Mark, then John, Genesis,
+  Luke and Acts, with Psalms and Proverbs mixed in, and leaves the hardest
+  books (Leviticus, the long prophets) until the habit is settled. Pick 2, 3
+  or 5 chapters a day (about 8–20 minutes) or your own number.
+- **No:** choose a reading order (Genesis to Revelation, Books with Psalms
+  between, or the first-time path) and a pace (a year, 6 months, 90 days,
+  30 days, or your own number a day).
+
+Every order still covers all 1,189 chapters. To keep readers going, the app also:
+
+- shows a one-line intro for each book on today's list, and a time estimate;
+- offers **Keep going** once today's reading is done, so you can read ahead
+  from tomorrow (it counts today and brings the finish date forward);
+- has **Your pace** in Settings: step the chapters a day up or down, or
+  switch order, and the plan is rebuilt from today with your history kept;
+- shows your streak on Today and celebrates each finished book.
+
+## The original plan (the author's own)
+
 
 - **Already read:** Genesis to Deuteronomy, Psalms 1–20, and Matthew to Acts
   (finished in an earlier plan). That is 324 of 1,189 chapters, leaving 865.

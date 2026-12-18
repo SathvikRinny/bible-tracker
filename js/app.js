@@ -7,9 +7,10 @@
   var S = window.Schedule;
   var D = S.dates;
 
-  var APP_VERSION = '9';
+  var APP_VERSION = '10';
   var STORE_KEY = 'lamp.bible-tracker.v1';
-  var DEFAULTS = { dailyTarget: 50, startDate: '2026-11-10', targetEnd: '2026-11-29', hardEnd: '2026-12-05' };
+  var DEFAULTS = { dailyTarget: 50, startDate: '2026-11-10', targetEnd: '2026-11-29', hardEnd: '2026-12-05', planType: 'lamp' };
+  var MIN_PER_CHAPTER = 4;   // average reading time, used for estimates
   var SESSIONS = {
     morning: { label: 'Morning', time: '6:00 – 8:00 AM' },
     evening: { label: 'Evening', time: '8:30 – 10:30 PM' }
@@ -50,6 +51,7 @@
     var t = Number(src.dailyTarget);
     if (isFinite(t) && t >= 1 && t <= BD.total) s.dailyTarget = Math.round(t);
     ['startDate', 'targetEnd', 'hardEnd'].forEach(function (k) { if (D.isDate(src[k])) s[k] = src[k]; });
+    s.planType = BD.orders[src.planType] ? src.planType : 'lamp';
     if (!(s.startDate <= s.targetEnd && s.targetEnd <= s.hardEnd)) {
       s.startDate = DEFAULTS.startDate; s.targetEnd = DEFAULTS.targetEnd; s.hardEnd = DEFAULTS.hardEnd;
     }
@@ -100,7 +102,22 @@
   }
 
   function plan() {
-    return S.buildSchedule({ order: BD.order, read: state.read, today: todayStr(), settings: state.settings });
+    return S.buildSchedule({ order: orderIds(), read: state.read, today: todayStr(), settings: state.settings });
+  }
+  function orderIds(type) { return BD.orders[type || state.settings.planType || 'lamp'].ids; }
+
+  /* Settings for reading `daily` chapters a day from today (or from the
+   * start date, if the plan hasn't begun), keeping the history. */
+  function paceFrom(daily, planType) {
+    var s = state.settings, today = todayStr();
+    var planStart = today < s.startDate ? s.startDate : today;
+    var left = BD.order.filter(function (id) { return !state.read[id] || (state.read[id] === today && planStart === today); }).length;
+    var targetEnd = D.add(planStart, Math.max(1, Math.ceil(left / daily)) - 1);
+    return { dailyTarget: daily, startDate: s.startDate, targetEnd: targetEnd, hardEnd: D.add(targetEnd, 6), planType: planType || s.planType };
+  }
+  function minutes(chapters) {
+    var m = chapters * MIN_PER_CHAPTER;
+    return m < 60 ? 'about ' + m + ' min' : 'about ' + (Math.round(m / 30) / 2) + ' h';
   }
 
   /* ---------------- Formatting ---------------- */
@@ -140,6 +157,11 @@
     check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
     alert: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v5M12 16.5v.5"/><circle cx="12" cy="12" r="9"/></svg>',
     info: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>',
+    seed: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21v-8"/><path d="M12 13c0-4 3-7 8-7 0 4-3 7-8 7Z"/><path d="M12 15c0-3-2.5-5.5-7-5.5 0 3 2.5 5.5 7 5.5Z"/></svg>',
+    book: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5C7 4 10 4 12 6c2-2 5-2 8-.5V19c-3-1.5-6-1.5-8 .5-2-2-5-2-8-.5V5.5Z"/><path d="M12 6v13.5"/></svg>',
+    back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
+    flame: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.2 1-3.7 2.2-4.8.2 1.6 1 2.6 2 3C10.6 8.6 11 5.6 12 3Z"/></svg>',
+    clock: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
     close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
     lamp: '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 4c3 4 5 6.5 5 9.5a5 5 0 0 1-10 0C11 10.5 13 8 16 4Z" fill="currentColor"/><path d="M4 21c4-1.5 8-1.5 12 1 4-2.5 8-2.5 12-1v6c-4-1.5-8-1.5-12 1-4-2.5-8-2.5-12-1v-6Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>'
   };
@@ -214,15 +236,29 @@
   function viewToday(p) {
     var html = '';
     var t = p.todayEntry;
-    html += '<div class="page-head"><p class="eyebrow">' + esc(dayNumber(p.today)) + '</p>' +
-      '<h1 class="page-title">' + esc(long(p.today)) + '</h1></div>';
+    var st = S.streaks(state.read, p.today);
+
+    // Hero: the day, the streak and the big numbers at a glance.
+    html += '<section class="hero" aria-labelledby="dayTitle"><div class="hero-top"><p class="eyebrow">' + esc(dayNumber(p.today)) + '</p>' +
+      (st.current ? '<span class="streak-chip">' + ICON.flame + plural(st.current, 'day') + ' in a row</span>' : '') + '</div>' +
+      '<h1 class="hero-title" id="dayTitle">' + esc(long(p.today)) + '</h1>';
+    if (p.status !== 'complete') {
+      html += '<div class="hero-stats" role="list">' +
+        '<div role="listitem"><b class="num">' + n(p.unreadCount) + '</b><span>chapters left</span></div>' +
+        '<div role="listitem"><b class="num">' + p.rate + '</b><span>a day</span></div>' +
+        '<div role="listitem"><b>' + esc(dayMonth(p.finishDate)) + '</b><span>finish</span></div></div>' +
+        '<div class="hero-bar" role="progressbar" aria-label="Whole Bible" aria-valuemin="0" aria-valuemax="' + p.total + '" aria-valuenow="' + p.totalRead + '"><span style="width:' + (p.totalRead / p.total * 100).toFixed(2) + '%"></span></div>' +
+        '<p class="hero-note">' + Math.floor(p.totalRead / p.total * 100) + '% of the Bible read</p>';
+    }
+    html += '</section>';
 
     html += noticeFor(p);
 
     if (p.status === 'complete') {
       html += '<section class="card celebrate">' + ICON.lamp +
         '<h2 class="card-title">The whole Bible, read</h2><p class="muted">All ' + n(p.total) +
-        ' chapters are ticked. Finished on ' + esc(long(p.finishDate)) + '.</p></section>';
+        ' chapters are ticked. Finished on ' + esc(long(p.finishDate)) + '.</p>' +
+        '<p class="muted small">Ready for another round? Reset in Settings and pick a new order.</p></section>';
       return html;
     }
 
@@ -231,14 +267,24 @@
     var pct = total ? Math.round(done / total * 100) : 0;
     var allDone = done === total;
 
-    html += '<section class="card today-card" aria-labelledby="todayTitle">';
+    html += '<section class="card today-card' + (allDone ? ' is-done' : '') + '" aria-labelledby="todayTitle">';
     html += '<div class="card-head"><div class="today-meta">' +
       '<h2 class="card-title" id="todayTitle">' + (t.kind === 'prestart' ? 'Head start' : 'Today’s reading') + '</h2>' +
       '<p class="muted small">' + esc(ranges(t.chapters)) + '</p></div>' +
       badge(allDone ? 'done' : (t.kind === 'prestart' ? 'prestart' : 'today'), allDone ? 'Done' : (t.kind === 'prestart' ? 'Before the plan' : 'Today')) + '</div>';
 
-    html += '<div><div class="today-count"><b class="num">' + done + '</b><span class="muted">of ' + total + ' chapters read</span></div>' +
+    html += '<div><div class="today-count"><b class="num">' + done + '</b><span class="muted">of ' + total + ' chapters read</span>' +
+      '<span class="time-est">' + ICON.clock + minutes(total - done || total) + (allDone ? '' : ' left') + '</span></div>' +
       '<div class="bar' + (allDone ? ' good' : '') + '" style="--w:' + pct + '%" role="progressbar" aria-label="Today’s progress" aria-valuemin="0" aria-valuemax="' + total + '" aria-valuenow="' + done + '"><span></span></div></div>';
+
+    // What today's books are about (at most four, in reading order).
+    var keys = [];
+    t.chapters.forEach(function (id) { var k = BD.parseId(id).key; if (keys.indexOf(k) < 0) keys.push(k); });
+    if (keys.length) {
+      html += '<ul class="intros" aria-label="About today’s books">' + keys.slice(0, 4).map(function (k) {
+        return '<li><b>' + esc(nameOf(k)) + '</b> ' + esc(BD.intros[k] || '') + '</li>';
+      }).join('') + (keys.length > 4 ? '<li class="muted">and ' + plural(keys.length - 4, 'more book') + '</li>' : '') + '</ul>';
+    }
 
     var carried = t.carried || {};
     var carriedIds = t.chapters.filter(function (id) { return carried[id]; });
@@ -255,6 +301,9 @@
     if (t.kind === 'prestart') {
       html += '<div class="session"><p class="muted small">The plan starts ' + esc(long(state.settings.startDate)) +
         '. Anything you don’t finish today moves to the first day automatically.</p>' + chapterGroups(t.chapters, 'today') + '</div>';
+    } else if (total < 10) {
+      // Small daily portions read in one sitting.
+      html += '<div class="session">' + chapterGroups(t.chapters, 'today', carried) + '</div>';
     } else {
       var half = Math.ceil(total / 2);
       [['morning', t.chapters.slice(0, half), ICON.sun], ['evening', t.chapters.slice(half), ICON.moon]].forEach(function (x) {
@@ -268,15 +317,21 @@
     }
 
     html += '<div class="today-foot">' + (allDone
-      ? '<p class="done-state">' + ICON.check + 'Today’s reading is done</p>'
+      ? '<p class="done-state">' + ICON.check + 'Today’s reading is done. Well done!</p>'
       : '<p class="muted small">' + plural(total - done, 'chapter') + ' left today</p>') +
-      '<button type="button" class="btn primary" data-action="mark-today"' + (allDone ? ' disabled' : '') + '>' + ICON.check + 'Mark all done</button></div>';
+      (allDone ? '' : '<button type="button" class="btn primary" data-action="mark-today">' + ICON.check + 'Mark all done</button>') + '</div>';
     html += '</section>';
 
-    html += '<div class="mini-stats" role="list">' +
-      '<div role="listitem"><b>' + n(p.unreadCount) + '</b><span>chapters left</span></div>' +
-      '<div role="listitem"><b>' + p.rate + '</b><span>daily target</span></div>' +
-      '<div role="listitem"><b>' + esc(dayMonth(p.finishDate)) + '</b><span>projected finish</span></div></div>';
+    // Keep going: once today is done, offer the next chapters right here.
+    var nextDay = p.upcoming[0];
+    if (allDone && nextDay && t.kind !== 'prestart') {
+      var ahead = nextDay.chapters.slice(0, Math.min(nextDay.chapters.length, Math.max(3, Math.min(p.rate, 10))));
+      html += '<section class="card keep-going" aria-labelledby="aheadTitle"><div class="card-head"><div>' +
+        '<h2 class="section-title" id="aheadTitle">Enjoying it? Keep going</h2>' +
+        '<p class="muted small">Read ahead from tomorrow. Anything you tick now counts today and moves your finish date earlier.</p></div></div>' +
+        chapterGroups(ahead, 'ahead') +
+        '<div class="btn-row"><button type="button" class="btn" data-action="go-pace">Read more every day</button></div></section>';
+    }
 
     var next = p.upcoming.slice(0, 3);
     if (next.length) {
@@ -284,7 +339,8 @@
         '<a class="btn ghost" href="#plan">Full plan</a></div>' +
         next.map(function (d) {
           return '<div class="next-row"><span class="next-date">' + esc(short(d.date)) + '</span><span class="next-range">' + esc(ranges(d.chapters)) + '</span></div>';
-        }).join('') + '</section>';
+        }).join('') +
+        '<button type="button" class="btn ghost pace-link" data-action="go-pace">Change pace</button></section>';
     }
     return html;
   }
@@ -456,9 +512,10 @@
 
   function viewPrefs() {
     var s = state.settings;
-    var html = '<div class="page-head"><p class="eyebrow">Settings</p><h1 class="page-title">Plan settings</h1></div>';
+    var html = '<div class="page-head"><p class="eyebrow">Your plan</p><h1 class="page-title">Settings</h1></div>';
     if (!storageOk) html += notice('bad', 'Progress can’t be saved in this browser', 'Storage is blocked (private mode or site data turned off). Use Export to keep a copy of your progress.');
-    html += '<section class="card"><form class="form" id="settingsForm" novalidate>' +
+    html += paceCard();
+    html += '<details class="card advanced"' + (settingsError ? ' open' : '') + '><summary class="section-title">Set exact dates</summary><form class="form" id="settingsForm" novalidate>' +
       '<div class="field"><label for="dailyTarget">Daily target</label><input id="dailyTarget" name="dailyTarget" type="number" inputmode="numeric" min="1" max="' + BD.total + '" value="' + s.dailyTarget + '">' +
       '<span class="hint">Chapters per day. The app raises it automatically only when the hard limit would be missed.</span></div>' +
       '<div class="field-row">' +
@@ -466,8 +523,8 @@
       '<div class="field"><label for="targetEnd">Target finish</label><input id="targetEnd" name="targetEnd" type="date" value="' + s.targetEnd + '"></div>' +
       '<div class="field"><label for="hardEnd">End date (hard limit)</label><input id="hardEnd" name="hardEnd" type="date" value="' + s.hardEnd + '"></div></div>' +
       (settingsError ? '<p class="form-error" role="alert">' + esc(settingsError) + '</p>' : '') +
-      '<div class="btn-row"><button type="submit" class="btn primary">Save settings</button><button type="button" class="btn ghost" data-action="defaults">Restore defaults</button></div>' +
-      '</form></section>';
+      '<div class="btn-row"><button type="submit" class="btn primary">Save dates</button></div>' +
+      '</form></details>';
 
     html += syncCard();
     html += '<section class="card settings-stack" aria-labelledby="backupTitle"><h2 class="section-title" id="backupTitle">Backup</h2>' +
@@ -482,7 +539,7 @@
           '<div class="btn-row"><button type="button" class="btn danger solid" data-action="reset-confirm" data-focus="reset-confirm">Erase and reset</button><button type="button" class="btn" data-action="reset-cancel">Cancel</button></div></div>'
         : '<p class="muted small">Erase everything and set up a new plan.</p><div><button type="button" class="btn danger" data-action="reset" data-focus="reset">Reset progress</button></div>') +
       '</section>';
-    html += '<p class="foot-note">Version ' + APP_VERSION + ' \u00b7 reading order from the earlier plan. Works offline once loaded.</p>';
+    html += '<p class="foot-note">Version ' + APP_VERSION + ' \u00b7 ' + esc(BD.orders[state.settings.planType].label) + ' order. Works offline once loaded.</p>';
     return html;
   }
 
@@ -504,6 +561,7 @@
     var focusKey = active && active.getAttribute && active.getAttribute('data-focus');
     var inDialog = active && active.closest && active.closest('dialog');
     var changedRoute = r !== currentRoute;
+    if (changedRoute) paceDraft = null;
 
     view.innerHTML = !state.setup && r !== 'prefs' ? viewSetup() : ROUTES[r](p);
     view.classList.toggle('enter', changedRoute);
@@ -533,6 +591,7 @@
   function toast(msg, undo) {
     var el = document.getElementById('toast');
     undoFn = undo || null;
+    el.classList.remove('party');
     el.innerHTML = '<span>' + esc(msg) + '</span>' + (undo ? '<button type="button" class="btn" data-action="undo">Undo</button>' : '');
     el.hidden = false;
     clearTimeout(toastTimer);
@@ -546,10 +605,31 @@
     ids.forEach(function (id) { if (!state.read[id]) { before[id] = true; setRead(id, today); changed++; } });
     if (!changed) return;
     commit();
-    toast((msg || 'Marked') + ' ' + plural(changed, 'chapter') + ' as read', function () {
+    var done = finishedBooks(Object.keys(before));
+    toast((msg || 'Marked') + ' ' + plural(changed, 'chapter') + ' as read' + (done.length ? '. Finished ' + done.join(', ') + '!' : ''), function () {
       Object.keys(before).forEach(function (id) { setRead(id, null); });
       commit();
     });
+  }
+
+  // Books that the given (just-read) chapters completed.
+  function finishedBooks(ids) {
+    var seen = {}, out = [];
+    ids.forEach(function (id) {
+      var key = BD.parseId(id).key;
+      if (seen[key]) return;
+      seen[key] = true;
+      if (bookStats(BD.byKey[key]).done === BD.byKey[key].chapters) out.push(nameOf(key));
+    });
+    return out;
+  }
+  function celebrate(ids) {
+    var done = finishedBooks(ids);
+    if (!done.length) return;
+    var total = BD.books.filter(function (b) { return bookStats(b).done === b.chapters; }).length;
+    toast('You finished ' + done.join(', ') + '! That’s ' + total + ' of 66 books.');
+    var el = document.getElementById('toast');
+    el.classList.remove('party'); void el.offsetWidth; el.classList.add('party');
   }
 
   function clearMany(ids) {
@@ -609,8 +689,10 @@
     var chipEl = e.target.closest('.ch[data-id]');
     if (chipEl) {
       var id = chipEl.getAttribute('data-id');
-      setRead(id, state.read[id] ? null : todayStr());
+      var wasRead = !!state.read[id];
+      setRead(id, wasRead ? null : todayStr());
       commit();
+      if (!wasRead) celebrate([id], '');
       return;
     }
     var act = e.target.closest('[data-action]');
@@ -648,13 +730,9 @@
       case 'reset-cancel': confirmingReset = false; render(); focusSoon('reset'); break;
       case 'reset-confirm':
         var prev = state;
-        state = seed(); stampAll(); confirmingReset = false; settingsError = '';
+        state = seed(); stampAll(); confirmingReset = false; settingsError = ''; setupPick.step = 'ask'; location.hash = '#today';
         commit();
         toast('Progress reset', function () { state = prev; stampAll(); commit(); });
-        break;
-      case 'defaults':
-        state.settings = Object.assign({}, DEFAULTS); state.settingsAt = Date.now(); settingsError = '';
-        commit(); toast('Default settings restored');
         break;
       case 'sync-connect':
         var input = document.getElementById('syncToken');
@@ -663,6 +741,24 @@
       case 'sync-now': syncNow(true); break;
       case 'setup-sync': location.hash = '#prefs'; setTimeout(function () { var el = document.getElementById('syncToken'); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } }, 50); break;
       case 'sync-disconnect': disconnectSync(); break;
+      case 'setup-step':
+        setupPick.step = act.getAttribute('data-step');
+        if (setupPick.step === 'new' && !/^g/.test(setupPick.pace)) setupPick.pace = 'g3';
+        if (setupPick.step === 'read' && /^g/.test(setupPick.pace)) setupPick.pace = 'year';
+        render(); window.scrollTo(0, 0);
+        break;
+      case 'pace-step':
+      case 'pace-set':
+        var pin = document.getElementById('paceDaily');
+        if (!pin) break;
+        var cur = Math.round(Number(pin.value)) || state.settings.dailyTarget;
+        pin.value = a === 'pace-set' ? act.getAttribute('data-n') : Math.max(1, Math.min(BD.total, cur + Number(act.getAttribute('data-step'))));
+        readPaceForm();
+        break;
+      case 'go-pace':
+        location.hash = '#prefs';
+        setTimeout(function () { var el = document.getElementById('pace'); if (el) el.scrollIntoView({ block: 'start' }); var i = document.getElementById('paceDaily'); if (i) i.focus({ preventScroll: true }); }, 60);
+        break;
       case 'undo':
         var fn = undoFn; undoFn = null;
         document.getElementById('toast').hidden = true;
@@ -681,7 +777,7 @@
     e.preventDefault();
     var f = e.target;
     var t = Math.round(Number(f.dailyTarget.value));
-    var next = { dailyTarget: t, startDate: f.startDate.value, targetEnd: f.targetEnd.value, hardEnd: f.hardEnd.value };
+    var next = { dailyTarget: t, startDate: f.startDate.value, targetEnd: f.targetEnd.value, hardEnd: f.hardEnd.value, planType: state.settings.planType };
     settingsError = '';
     if (!isFinite(t) || t < 1 || t > BD.total) settingsError = 'Daily target must be a number from 1 to ' + BD.total + '.';
     else if (!D.isDate(next.startDate) || !D.isDate(next.targetEnd) || !D.isDate(next.hardEnd)) settingsError = 'Fill in all three dates.';
@@ -693,49 +789,91 @@
   });
 
   /* ---------------- First-time setup ---------------- */
+  // Step 1 asks whether this is the reader's first time through the Bible.
+  // New readers get a gentle, story-first path; others pick an order and pace.
   var PACES = [
     { id: 'year', days: 365, label: 'In a year' },
     { id: 'half', days: 182, label: 'In 6 months' },
     { id: 'q', days: 90, label: 'In 90 days' },
     { id: 'month', days: 30, label: 'In 30 days' }
   ];
-  var setupPick = { pace: 'year', daily: 50, start: null };
+  var GENTLE = [
+    { id: 'g2', daily: 2, label: 'Gentle' },
+    { id: 'g3', daily: 3, label: 'Steady' },
+    { id: 'g5', daily: 5, label: 'Keen' }
+  ];
+  var setupPick = { step: 'ask', pace: 'g3', daily: 10, start: null, order: 'bible' };
 
   function setupPlan() {
     var start = D.isDate(setupPick.start || '') ? setupPick.start : todayStr();
-    var pace = PACES.filter(function (x) { return x.id === setupPick.pace; })[0];
-    var daily = pace ? Math.ceil(BD.total / pace.days) : Math.max(1, Math.min(BD.total, Math.round(Number(setupPick.daily)) || 1));
+    var pace = PACES.concat(GENTLE).filter(function (x) { return x.id === setupPick.pace; })[0];
+    var daily = pace ? (pace.daily || Math.ceil(BD.total / pace.days)) : Math.max(1, Math.min(BD.total, Math.round(Number(setupPick.daily)) || 1));
     var targetEnd = D.add(start, Math.ceil(BD.total / daily) - 1);
-    return { dailyTarget: daily, startDate: start, targetEnd: targetEnd, hardEnd: D.add(targetEnd, 6) };
+    return { dailyTarget: daily, startDate: start, targetEnd: targetEnd, hardEnd: D.add(targetEnd, 6),
+      planType: setupPick.step === 'new' ? 'beginner' : setupPick.order };
   }
 
   function setupPreview() {
     var s = setupPlan();
-    return n(BD.total) + ' chapters \u00b7 ' + s.dailyTarget + ' a day \u00b7 finish ' + long(s.targetEnd) + ' ' + s.targetEnd.slice(0, 4) +
-      '. Up to 6 extra days are allowed if you fall behind (until ' + short(s.hardEnd) + ').';
+    var first = orderIds(s.planType).slice(0, s.dailyTarget);
+    return '<span class="preview-k">Day 1</span><b>' + esc(ranges(first)) + '</b>' +
+      '<span class="preview-k">Each day</span><b>' + plural(s.dailyTarget, 'chapter') + ', ' + minutes(s.dailyTarget) + '</b>' +
+      '<span class="preview-k">Finish</span><b>' + esc(long(s.targetEnd)) + ' ' + s.targetEnd.slice(0, 4) + '</b>';
+  }
+
+  function paceOption(id, title, sub) {
+    return '<label class="pace-opt"><input type="radio" name="pace" value="' + id + '"' + (setupPick.pace === id ? ' checked' : '') + '>' +
+      '<span><b>' + esc(title) + '</b><span class="small">' + esc(sub) + '</span></span></label>';
   }
 
   function viewSetup() {
+    var html = '';
+    if (setupPick.step === 'ask') {
+      html += '<div class="welcome">' + ICON.lamp + '<p class="eyebrow">Welcome to Lamp</p>' +
+        '<h1 class="page-title">Read the whole Bible, one day at a time</h1>' +
+        '<p class="page-sub">Tick each chapter as you read. Your plan rebuilds itself every day, so missing a day never breaks it.</p></div>';
+      html += '<section class="card"><h2 class="card-title">Is this your first time reading the Bible?</h2>' +
+        '<div class="choice-grid">' +
+        '<button type="button" class="choice" data-action="setup-step" data-step="new" data-focus="setup-new">' + ICON.seed +
+        '<span><b>Yes, I’m new to it</b><span class="small">A gentle path that starts with the life of Jesus, a few chapters a day.</span></span></button>' +
+        '<button type="button" class="choice" data-action="setup-step" data-step="read" data-focus="setup-read">' + ICON.book +
+        '<span><b>I’ve read it before</b><span class="small">Choose your reading order and how fast to go.</span></span></button>' +
+        '</div></section>';
+      html += '<section class="card settings-stack"><h2 class="section-title">Already using Lamp on another device?</h2>' +
+        '<p class="muted small">Connect sync with your GitHub token to bring your plan and progress here.</p>' +
+        '<div><button type="button" class="btn" data-action="setup-sync">Connect sync</button></div></section>';
+      return html;
+    }
+    var isNew = setupPick.step === 'new';
     var start = setupPick.start || todayStr();
-    var html = '<div class="page-head"><p class="eyebrow">Welcome</p><h1 class="page-title">Set up your reading plan</h1>' +
-      '<p class="page-sub">Choose how fast to read the whole Bible. The plan rebuilds itself every day, so you only tick what you read.</p></div>';
-    html += '<section class="card"><form class="form" id="setupForm" novalidate>' +
-      '<fieldset class="pace"><legend class="section-title">Finish the whole Bible</legend>' +
-      PACES.map(function (x) {
-        return '<label class="pace-opt"><input type="radio" name="pace" value="' + x.id + '"' + (setupPick.pace === x.id ? ' checked' : '') + '>' +
-          '<span><b>' + x.label + '</b><span class="muted small">' + Math.ceil(BD.total / x.days) + ' chapters a day</span></span></label>';
-      }).join('') +
-      '<label class="pace-opt"><input type="radio" name="pace" value="custom"' + (setupPick.pace === 'custom' ? ' checked' : '') + '>' +
-      '<span><b>My own pace</b><span class="muted small">Choose chapters a day</span></span></label></fieldset>' +
+    html += '<div class="page-head"><button type="button" class="btn ghost back" data-action="setup-step" data-step="ask">' + ICON.back + 'Back</button>' +
+      '<p class="eyebrow">' + (isNew ? 'Your first reading plan' : 'Your reading plan') + '</p>' +
+      '<h1 class="page-title">' + (isNew ? 'Start small, keep going' : 'Choose your pace') + '</h1>' +
+      '<p class="page-sub">' + (isNew
+        ? 'Most people give up because they start too fast, or in the hardest books. This path starts with Mark, a short and lively account of Jesus, then moves through the great stories, with Psalms and Proverbs mixed in.'
+        : 'Pick how fast to read the whole Bible. You can change it whenever you like.') + '</p></div>';
+    html += '<section class="card"><form class="form" id="setupForm" novalidate>';
+    if (!isNew) {
+      html += '<fieldset class="pace"><legend class="section-title">Reading order</legend>' +
+        ['bible', 'lamp', 'beginner'].map(function (k) {
+          var o = BD.orders[k];
+          return '<label class="pace-opt wide"><input type="radio" name="order" value="' + k + '"' + (setupPick.order === k ? ' checked' : '') + '>' +
+            '<span><b>' + esc(o.label) + '</b><span class="small">' + esc(o.note) + '</span></span></label>';
+        }).join('') + '</fieldset>';
+    }
+    html += '<fieldset class="pace"><legend class="section-title">' + (isNew ? 'How much each day?' : 'Finish the whole Bible') + '</legend>' +
+      (isNew
+        ? GENTLE.map(function (x) { return paceOption(x.id, x.label, plural(x.daily, 'chapter') + ' · ' + minutes(x.daily)); }).join('')
+        : PACES.map(function (x) { var d = Math.ceil(BD.total / x.days); return paceOption(x.id, x.label, d + ' a day · ' + minutes(d)); }).join('')) +
+      paceOption('custom', 'My own pace', 'Choose chapters a day') + '</fieldset>' +
       '<div class="field-row"><div class="field"' + (setupPick.pace === 'custom' ? '' : ' hidden') + ' id="dailyField"><label for="setupDaily">Chapters a day</label>' +
       '<input id="setupDaily" type="number" inputmode="numeric" min="1" max="' + BD.total + '" value="' + setupPick.daily + '"></div>' +
       '<div class="field"><label for="setupStart">Start date</label><input id="setupStart" type="date" value="' + start + '"></div></div>' +
-      '<p class="notice info" id="setupPreview" role="status">' + esc(setupPreview()) + '</p>' +
-      '<p class="muted small">Already read some books? After you start, tick them in the Books tab and the plan adjusts. You can change the pace any time in Settings.</p>' +
-      '<div><button type="submit" class="btn primary">Start my plan</button></div></form></section>';
-    html += '<section class="card settings-stack"><h2 class="section-title">Already using Lamp on another device?</h2>' +
-      '<p class="muted small">Connect sync with your GitHub token to bring your plan and progress here.</p>' +
-      '<div><button type="button" class="btn" data-action="setup-sync">Connect sync</button></div></section>';
+      '<div class="preview" id="setupPreview" role="status">' + setupPreview() + '</div>' +
+      '<p class="muted small">' + (isNew
+        ? 'Enjoying it? You can read ahead any day, or raise the pace in Settings. Nothing is lost if you slow down again.'
+        : 'Already read some books? Tick them in the Books tab and the plan adjusts.') + '</p>' +
+      '<div><button type="submit" class="btn primary big">Start my plan</button></div></form></section>';
     return html;
   }
 
@@ -743,13 +881,19 @@
     var f = document.getElementById('setupForm');
     if (!f) return;
     var checked = f.querySelector('input[name="pace"]:checked');
-    setupPick.pace = checked ? checked.value : 'year';
+    setupPick.pace = checked ? checked.value : setupPick.pace;
+    var ord = f.querySelector('input[name="order"]:checked');
+    if (ord) setupPick.order = ord.value;
     setupPick.daily = f.querySelector('#setupDaily').value;
     setupPick.start = f.querySelector('#setupStart').value;
     f.querySelector('#dailyField').hidden = setupPick.pace !== 'custom';
-    document.getElementById('setupPreview').textContent = setupPreview();
+    document.getElementById('setupPreview').innerHTML = setupPreview();
   }
-  document.addEventListener('input', function (e) { if (e.target.closest && e.target.closest('#setupForm')) readSetupForm(); });
+  document.addEventListener('input', function (e) {
+    if (!e.target.closest) return;
+    if (e.target.closest('#setupForm')) readSetupForm();
+    if (e.target.closest('#paceForm')) readPaceForm();
+  });
 
   document.addEventListener('submit', function (e) {
     if (e.target.id !== 'setupForm') return;
@@ -760,11 +904,65 @@
     state.setup = true;
     commit();
     location.hash = '#today';
+    window.scrollTo(0, 0);
     toast('Your plan is ready. Day 1 starts ' + short(state.settings.startDate) + '.');
+  });
+
+  /* ---------------- Change pace (any time) ---------------- */
+  var paceDraft = null;   // { daily, planType } while the reader is editing
+
+  function paceSummary(daily, planType) {
+    var next = paceFrom(daily, planType);
+    return 'Reading ' + plural(daily, 'chapter') + ' a day (' + minutes(daily) + '), you finish on <b>' + esc(long(next.targetEnd)) + ' ' + next.targetEnd.slice(0, 4) + '</b>.';
+  }
+
+  function paceCard() {
+    var s = state.settings;
+    var d = paceDraft || { daily: s.dailyTarget, planType: s.planType };
+    var presets = [2, 3, 5, 10, 20, 50];
+    return '<section class="card settings-stack" id="pace" aria-labelledby="paceTitle"><h2 class="section-title" id="paceTitle">Your pace</h2>' +
+      '<p class="muted small">Want to read more, or need to slow down? Change it here and the plan is rebuilt from today. Your history stays.</p>' +
+      '<form class="form" id="paceForm" novalidate>' +
+      '<div class="stepper"><button type="button" class="btn round" data-action="pace-step" data-step="-1" aria-label="One chapter fewer each day">\u2212</button>' +
+      '<label class="stepper-field"><input id="paceDaily" type="number" inputmode="numeric" min="1" max="' + BD.total + '" value="' + d.daily + '" aria-label="Chapters a day"><span>chapters a day</span></label>' +
+      '<button type="button" class="btn round" data-action="pace-step" data-step="1" aria-label="One chapter more each day">+</button></div>' +
+      '<div class="presets" role="group" aria-label="Quick picks">' + presets.map(function (x) {
+        return '<button type="button" class="preset" data-action="pace-set" data-n="' + x + '" aria-pressed="' + (Number(d.daily) === x) + '">' + x + '</button>';
+      }).join('') + '</div>' +
+      '<div class="field"><label for="paceOrder">Reading order</label><select id="paceOrder">' +
+      Object.keys(BD.orders).map(function (k) { return '<option value="' + k + '"' + (d.planType === k ? ' selected' : '') + '>' + esc(BD.orders[k].label) + '</option>'; }).join('') +
+      '</select><span class="hint">Chapters you have read stay read whichever order you choose.</span></div>' +
+      '<p class="preview-line" id="pacePreview" role="status">' + paceSummary(Math.max(1, Number(d.daily) || 1), d.planType) + '</p>' +
+      '<div><button type="submit" class="btn primary">Update my plan</button></div></form></section>';
+  }
+
+  function readPaceForm() {
+    var f = document.getElementById('paceForm');
+    if (!f) return;
+    var v = Math.round(Number(f.querySelector('#paceDaily').value));
+    paceDraft = { daily: v, planType: f.querySelector('#paceOrder').value };
+    var ok = isFinite(v) && v >= 1 && v <= BD.total;
+    f.querySelectorAll('.preset').forEach(function (b) { b.setAttribute('aria-pressed', String(Number(b.getAttribute('data-n')) === v)); });
+    document.getElementById('pacePreview').innerHTML = ok ? paceSummary(v, paceDraft.planType) : 'Enter a number from 1 to ' + BD.total + '.';
+  }
+
+  document.addEventListener('submit', function (e) {
+    if (e.target.id !== 'paceForm') return;
+    e.preventDefault();
+    readPaceForm();
+    var v = paceDraft.daily;
+    if (!(isFinite(v) && v >= 1 && v <= BD.total)) return;
+    var faster = v > state.settings.dailyTarget;
+    state.settings = paceFrom(v, paceDraft.planType);
+    state.settingsAt = Date.now();
+    paceDraft = null;
+    commit();
+    toast((faster ? 'Great! ' : '') + 'Plan updated: ' + plural(v, 'chapter') + ' a day, finishing ' + short(state.settings.targetEnd) + '.');
   });
 
   document.addEventListener('change', function (e) {
     if (e.target.closest && e.target.closest('#setupForm')) { readSetupForm(); return; }
+    if (e.target.closest && e.target.closest('#paceForm')) { readPaceForm(); return; }
     if (e.target.id === 'importFile' && e.target.files && e.target.files[0]) {
       doImport(e.target.files[0]);
       e.target.value = '';

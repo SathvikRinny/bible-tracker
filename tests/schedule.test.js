@@ -2,6 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { order, preDone, total } = require('../js/data.js');
+const BD = require('../js/data.js');
 const { buildSchedule, streaks, formatRanges, dates, runs } = require('../js/schedule.js');
 
 const SETTINGS = { dailyTarget: 50, startDate: '2026-11-10', targetEnd: '2026-11-29', hardEnd: '2026-12-05' };
@@ -197,4 +198,26 @@ test('a partly read day: leftovers come first the next day and are labelled', ()
   markRead(read, left.slice(0, 5), '2026-11-13');
   const later = plan(read, '2026-11-13').history.find((x) => x.date === '2026-11-12');
   assert.equal(later.left.length, 26);
+});
+
+test('every reading order covers each chapter exactly once', () => {
+  Object.keys(BD.orders).forEach((k) => {
+    const ids = BD.orders[k].ids;
+    assert.equal(ids.length, 1189, k);
+    assert.equal(new Set(ids).size, 1189, k);
+  });
+  assert.deepEqual(BD.orders.lamp.ids, BD.order);
+});
+
+test('the first-time path starts with Mark and every book has an intro', () => {
+  assert.equal(BD.orders.beginner.ids[0], 'Mark.1');
+  assert.equal(BD.orders.bible.ids[0], 'Gen.1');
+  assert.equal(BD.orders.bible.ids[1188], 'Rev.22');
+  BD.books.forEach((b) => assert.ok(BD.intros[b.key], b.key));
+});
+
+test('a beginner plan at 3 a day gives Mark 1–3 on day 1', () => {
+  const p = buildSchedule({ order: BD.orders.beginner.ids, read: {}, today: '2026-12-18',
+    settings: { dailyTarget: 3, startDate: '2026-12-18', targetEnd: '2028-04-11', hardEnd: '2028-04-17' } });
+  assert.deepEqual(p.todayEntry.chapters, ['Mark.1', 'Mark.2', 'Mark.3']);
 });
