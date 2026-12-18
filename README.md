@@ -70,7 +70,7 @@ To preview any date, add `?today=YYYY-MM-DD`, for example
 Requires Node 18 or later:
 
 ```bash
-node --test tests/schedule.test.js
+node --test tests/*.test.js
 ```
 
 The tests cover: the starting state, the day before the plan starts,
@@ -93,6 +93,25 @@ old version.
 
 On your phone, open the live link and choose **Add to Home Screen** to install
 the app. It works offline after the first visit.
+
+## Sync between devices
+
+**Settings → Sync between devices** keeps a tablet and a phone in step. It
+uses a secret gist on your own GitHub account (`lamp-bible-tracker.json`),
+never this public repository.
+
+1. Create a token at
+   https://github.com/settings/tokens/new?scopes=gist&description=Lamp%20reading%20tracker
+   with only the `gist` permission, and an expiry after the plan ends.
+2. Paste it into Settings on each device and tap **Connect**.
+
+Each tick or untick is stamped with the time it changed. When devices sync,
+the newest change to each chapter wins. Progress saved before sync existed is
+combined, so the first sync doesn't lose ticks from either device. The token
+stays in that browser only and is never put in backups. On any other device
+the app has no token, so it shows an empty plan.
+
+The merge logic is in `js/sync.js` and tested in `tests/sync.test.js`.
 
 ## Data and backup
 

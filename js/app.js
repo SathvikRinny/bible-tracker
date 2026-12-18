@@ -7,7 +7,7 @@
   var S = window.Schedule;
   var D = S.dates;
 
-  var APP_VERSION = '7';
+  var APP_VERSION = '8';
   var STORE_KEY = 'lamp.bible-tracker.v1';
   var DEFAULTS = { dailyTarget: 50, startDate: '2026-11-10', targetEnd: '2026-11-29', hardEnd: '2026-12-05' };
   var SESSIONS = {
@@ -34,7 +34,7 @@
   function seed() {
     var read = {};
     BD.preDone.forEach(function (id) { read[id] = 'pre'; });
-    return { version: 1, seed: 4, read: read, settings: Object.assign({}, DEFAULTS) };
+    return { version: 1, seed: 4, read: read, stamps: {}, settings: Object.assign({}, DEFAULTS), settingsAt: 0 };
   }
 
   function sanitize(obj) {
@@ -58,7 +58,14 @@
     // These were read before the plan, even if they were ticked on a plan day,
     // so they must not count toward any day's reading.
     if (!(obj.seed >= 4)) BD.addedLater.forEach(function (id) { read[id] = 'pre'; });
-    return { version: 1, seed: 4, read: read, settings: s };
+    // When each chapter was last ticked or unticked (used to merge devices).
+    var stamps = {};
+    Object.keys(obj.stamps || {}).forEach(function (k) {
+      var n = Number(obj.stamps[k]);
+      if (valid[k] && isFinite(n) && n > 0) stamps[k] = n;
+    });
+    var settingsAt = Number(obj.settingsAt);
+    return { version: 1, seed: 4, read: read, stamps: stamps, settings: s, settingsAt: isFinite(settingsAt) && settingsAt > 0 ? settingsAt : 0 };
   }
 
   function load() {
@@ -75,6 +82,20 @@
   function save() {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); storageOk = true; }
     catch (e) { storageOk = false; }
+  }
+
+  /* Every change to a tick goes through here, so other devices can tell
+   * which change is newer. */
+  function setRead(id, v) {
+    if (v) state.read[id] = v; else delete state.read[id];
+    state.stamps[id] = Date.now();
+  }
+  /* Make a whole new copy of the progress (reset, import, undo) win over
+   * what other devices have. */
+  function stampAll() {
+    var now = Date.now();
+    BD.order.forEach(function (id) { state.stamps[id] = now; });
+    state.settingsAt = now;
   }
 
   function plan() {
@@ -447,6 +468,7 @@
       '<div class="btn-row"><button type="submit" class="btn primary">Save settings</button><button type="button" class="btn ghost" data-action="defaults">Restore defaults</button></div>' +
       '</form></section>';
 
+    html += syncCard();
     html += '<section class="card settings-stack" aria-labelledby="backupTitle"><h2 class="section-title" id="backupTitle">Backup</h2>' +
       '<p class="muted small">Progress lives only in this browser. Export a JSON file to keep a copy or move to another device.</p>' +
       '<div class="btn-row"><button type="button" class="btn" data-action="export">Export JSON</button>' +
@@ -503,7 +525,7 @@
     if (ring) requestAnimationFrame(function () { requestAnimationFrame(function () { ring.style.strokeDashoffset = ring.getAttribute('data-target'); }); });
   }
 
-  function commit() { save(); render(); }
+  function commit() { save(); render(); schedulePush(); }
 
   /* ---------------- Toast with undo ---------------- */
   var toastTimer = null, undoFn = null;
@@ -520,23 +542,23 @@
     var before = {};
     var today = todayStr();
     var changed = 0;
-    ids.forEach(function (id) { if (!state.read[id]) { before[id] = true; state.read[id] = today; changed++; } });
+    ids.forEach(function (id) { if (!state.read[id]) { before[id] = true; setRead(id, today); changed++; } });
     if (!changed) return;
     commit();
     toast((msg || 'Marked') + ' ' + plural(changed, 'chapter') + ' as read', function () {
-      Object.keys(before).forEach(function (id) { delete state.read[id]; });
+      Object.keys(before).forEach(function (id) { setRead(id, null); });
       commit();
     });
   }
 
   function clearMany(ids) {
     var before = {};
-    ids.forEach(function (id) { if (state.read[id]) { before[id] = state.read[id]; delete state.read[id]; } });
+    ids.forEach(function (id) { if (state.read[id]) { before[id] = state.read[id]; setRead(id, null); } });
     var count = Object.keys(before).length;
     if (!count) return;
     commit();
     toast('Cleared ' + plural(count, 'chapter'), function () {
-      Object.keys(before).forEach(function (id) { state.read[id] = before[id]; });
+      Object.keys(before).forEach(function (id) { setRead(id, before[id]); });
       commit();
     });
   }
@@ -573,9 +595,9 @@
       try { parsed = sanitize(JSON.parse(reader.result)); } catch (e) { parsed = null; }
       if (!parsed) { toast('That file isn’t a tracker backup'); return; }
       var prev = state;
-      state = parsed;
+      state = parsed; stampAll();
       commit();
-      toast('Imported ' + plural(Object.keys(parsed.read).length, 'read chapter'), function () { state = prev; commit(); });
+      toast('Imported ' + plural(Object.keys(parsed.read).length, 'read chapter'), function () { state = prev; stampAll(); commit(); });
     };
     reader.onerror = function () { toast('Couldn’t read that file'); };
     reader.readAsText(file);
@@ -586,8 +608,7 @@
     var chipEl = e.target.closest('.ch[data-id]');
     if (chipEl) {
       var id = chipEl.getAttribute('data-id');
-      if (state.read[id]) delete state.read[id];
-      else state.read[id] = todayStr();
+      setRead(id, state.read[id] ? null : todayStr());
       commit();
       return;
     }
@@ -626,14 +647,20 @@
       case 'reset-cancel': confirmingReset = false; render(); focusSoon('reset'); break;
       case 'reset-confirm':
         var prev = state;
-        state = seed(); confirmingReset = false; settingsError = '';
+        state = seed(); stampAll(); confirmingReset = false; settingsError = '';
         commit();
-        toast('Progress reset', function () { state = prev; commit(); });
+        toast('Progress reset', function () { state = prev; stampAll(); commit(); });
         break;
       case 'defaults':
-        state.settings = Object.assign({}, DEFAULTS); settingsError = '';
+        state.settings = Object.assign({}, DEFAULTS); state.settingsAt = Date.now(); settingsError = '';
         commit(); toast('Default settings restored');
         break;
+      case 'sync-connect':
+        var input = document.getElementById('syncToken');
+        connectSync(input ? input.value : '');
+        break;
+      case 'sync-now': syncNow(true); break;
+      case 'sync-disconnect': disconnectSync(); break;
       case 'undo':
         var fn = undoFn; undoFn = null;
         document.getElementById('toast').hidden = true;
@@ -658,7 +685,7 @@
     else if (!D.isDate(next.startDate) || !D.isDate(next.targetEnd) || !D.isDate(next.hardEnd)) settingsError = 'Fill in all three dates.';
     else if (!(next.startDate <= next.targetEnd && next.targetEnd <= next.hardEnd)) settingsError = 'Dates must run in order: start, then target finish, then end date.';
     if (settingsError) { render(); return; }
-    state.settings = next;
+    state.settings = next; state.settingsAt = Date.now();
     commit();
     toast('Settings saved. The plan has been rebuilt.');
   });
@@ -700,8 +727,129 @@
     if (e.key === STORE_KEY) { state = load(); render(); }
   });
 
+  /* ---------------- Sync between devices (secret GitHub Gist) ---------------- */
+  var SYNC_KEY = 'lamp.sync.v1';      // token and gist id: kept on this device only, never exported
+  var syncCfg = loadSyncCfg();
+  var sync = { status: syncCfg ? 'idle' : 'off', msg: '', busy: false, again: false, timer: null };
+
+  function loadSyncCfg() {
+    try { var c = JSON.parse(localStorage.getItem(SYNC_KEY) || 'null'); return c && c.token ? c : null; }
+    catch (e) { return null; }
+  }
+  function saveSyncCfg() {
+    try { if (syncCfg) localStorage.setItem(SYNC_KEY, JSON.stringify(syncCfg)); else localStorage.removeItem(SYNC_KEY); } catch (e) { /* ignore */ }
+  }
+  function syncError(e) {
+    if (e && (e.status === 401 || e.status === 403)) return 'GitHub didn\u2019t accept the token. It may have expired or be missing the \u201cgist\u201d permission. Disconnect and paste a new one.';
+    if (!navigator.onLine || (e && e.name === 'TypeError')) return 'Offline. Your ticks are saved on this device and will sync when you\u2019re back online.';
+    return 'Sync failed (' + (e && e.message ? e.message : 'unknown error') + '). It will try again.';
+  }
+  function setSync(status, msg) { sync.status = status; sync.msg = msg || ''; if (route() === 'prefs') render(); }
+
+  function schedulePush() {
+    if (!syncCfg) return;
+    clearTimeout(sync.timer);
+    sync.timer = setTimeout(function () { syncNow(false); }, 1500);
+  }
+
+  /* Pull the gist, merge it with this device, write back whatever changed. */
+  function syncNow(manual) {
+    if (!syncCfg) return Promise.resolve();
+    if (sync.busy) { sync.again = true; return Promise.resolve(); }
+    sync.busy = true;
+    setSync('syncing');
+    var token = syncCfg.token;
+    var gistId = syncCfg.gistId;
+    var step = gistId ? LampSync.readGist(token, gistId).catch(function (e) { if (e.status === 404) { gistId = null; return null; } throw e; })
+                      : Promise.resolve(null);
+    return step.then(function (remoteRaw) {
+      if (!gistId) {
+        // The gist was deleted or never made: look for one from another device, else make it.
+        return LampSync.findGist(token).then(function (id) {
+          if (id) { gistId = id; return LampSync.readGist(token, id); }
+          return null;
+        });
+      }
+      return remoteRaw;
+    }).then(function (remoteRaw) {
+      var remote = remoteRaw && sanitize(remoteRaw);
+      var merged = remote ? LampSync.merge(state, remote) : state;
+      if (!LampSync.same(merged, state)) { state = merged; save(); render(); }
+      if (!gistId) return LampSync.createGist(token, state).then(function (id) { gistId = id; });
+      if (!remote || !LampSync.same(merged, remote)) return LampSync.writeGist(token, gistId, state);
+    }).then(function () {
+      syncCfg.gistId = gistId;
+      syncCfg.lastSync = Date.now();
+      saveSyncCfg();
+      sync.busy = false;
+      setSync('ok');
+      if (manual) toast('Synced with GitHub');
+      if (sync.again) { sync.again = false; syncNow(false); }
+    }, function (e) {
+      sync.busy = false;
+      setSync('error', syncError(e));
+      if (manual) toast('Couldn\u2019t sync right now');
+    });
+  }
+
+  function connectSync(raw) {
+    var token = String(raw || '').trim();
+    if (!token) { setSync('off', 'Paste your token first.'); return; }
+    setSync('syncing');
+    LampSync.whoAmI(token).then(function (login) {
+      syncCfg = { token: token, login: login, gistId: null, lastSync: 0 };
+      saveSyncCfg();
+      return syncNow(false).then(function () {
+        if (sync.status === 'ok') toast('Connected. This device now syncs with your other devices.');
+      });
+    }, function (e) {
+      syncCfg = null;
+      setSync('off', e && e.status === 401 ? 'GitHub didn\u2019t accept that token. Check you copied all of it.' : syncError(e));
+    });
+  }
+
+  function disconnectSync() {
+    syncCfg = null; saveSyncCfg();
+    setSync('off');
+    toast('This device stopped syncing. Your progress stays here.');
+  }
+
+  function ago(t) {
+    if (!t) return 'not yet';
+    var m = Math.round((Date.now() - t) / 60000);
+    return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago';
+  }
+
+  function syncCard() {
+    var html = '<section class="card settings-stack" aria-labelledby="syncTitle"><div class="card-head"><h2 class="section-title" id="syncTitle">Sync between devices</h2>' +
+      (syncCfg ? badge(sync.status === 'error' ? 'behind' : 'done', sync.status === 'syncing' ? 'Syncing' : sync.status === 'error' ? 'Not synced' : 'On') : badge('upcoming', 'Off')) + '</div>';
+    if (syncCfg) {
+      html += '<p class="small">Synced with GitHub account <b>' + esc(syncCfg.login || '') + '</b> \u00b7 last synced ' + esc(ago(syncCfg.lastSync)) + '.</p>' +
+        (sync.msg ? '<p class="form-error" role="alert">' + esc(sync.msg) + '</p>' : '') +
+        '<p class="muted small">Ticks sync automatically a moment after you make them, and whenever you open the app.</p>' +
+        '<div class="btn-row"><button type="button" class="btn primary" data-action="sync-now"' + (sync.status === 'syncing' ? ' disabled' : '') + '>Sync now</button>' +
+        '<button type="button" class="btn" data-action="sync-disconnect">Stop syncing on this device</button></div>';
+    } else {
+      html += '<p class="muted small">Tick on your tablet and your phone and see the same progress on both. Your progress is saved in a secret gist on your own GitHub account, not in the public app. Anyone else who opens the app sees an empty plan.</p>' +
+        '<ol class="steps small">' +
+        '<li>Open <a href="https://github.com/settings/tokens/new?scopes=gist&amp;description=Lamp%20reading%20tracker" target="_blank" rel="noopener">GitHub \u2192 New token</a> (sign in if asked). The \u201cgist\u201d box is already ticked. Leave everything else unticked.</li>' +
+        '<li>Set <b>Expiration</b> to a date after the plan ends, then tap <b>Generate token</b>.</li>' +
+        '<li>Copy the token (it starts with <code>ghp_</code>) and paste it below.</li>' +
+        '<li>Do the same on your other device with the same token.</li></ol>' +
+        '<div class="field"><label for="syncToken">GitHub token</label><input id="syncToken" type="password" autocomplete="off" spellcheck="false" placeholder="ghp_\u2026"></div>' +
+        (sync.msg ? '<p class="form-error" role="alert">' + esc(sync.msg) + '</p>' : '') +
+        '<div><button type="button" class="btn primary" data-action="sync-connect"' + (sync.status === 'syncing' ? ' disabled' : '') + '>' + (sync.status === 'syncing' ? 'Connecting\u2026' : 'Connect') + '</button></div>' +
+        '<p class="muted small">The token is kept only in this browser and is never put in backups.</p>';
+    }
+    return html + '</section>';
+  }
+
   save();
   render();
+  syncNow(false);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) syncNow(false); });
+  window.addEventListener('online', function () { syncNow(false); });
+  setInterval(function () { if (!document.hidden) syncNow(false); }, 120000);
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     window.addEventListener('load', function () {
