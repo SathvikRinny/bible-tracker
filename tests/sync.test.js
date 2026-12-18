@@ -53,3 +53,21 @@ test('joining an existing plan marks the device as set up', () => {
   const existing = { ...copy({ 'Gen.1': 'pre' }), setup: true };
   assert.equal(merge(fresh, existing).setup, true);
 });
+
+test('notes merge by day, newest edit wins, and deletions sync', () => {
+  const a = { ...copy({}), notes: { '2026-12-17': { text: 'old', at: 1 }, '2026-12-18': { text: 'phone', at: 5 } } };
+  const b = { ...copy({}), notes: { '2026-12-17': { text: 'new', at: 2 }, '2026-12-18': { text: '', at: 9 } } };
+  const m = merge(a, b);
+  assert.equal(m.notes['2026-12-17'].text, 'new');
+  assert.equal(m.notes['2026-12-18'].text, '');
+  assert.equal(same(m, merge(b, a)), true);
+  assert.equal(same(a, b), false);
+});
+
+test('every verse of the day has a reference and text', () => {
+  const V = require('../js/verses.js');
+  assert.ok(V.list.length >= 50);
+  V.list.forEach(([ref, text]) => { assert.ok(ref && text.length > 10, ref); });
+  assert.deepEqual(V.forDate('2026-12-18'), V.forDate('2026-12-18'));
+  assert.notDeepEqual(V.forDate('2026-12-18'), V.forDate('2026-12-19'));
+});

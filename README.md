@@ -29,6 +29,14 @@ Every order still covers all 1,189 chapters. To keep readers going, the app also
 - has **Your pace** in Settings: step the chapters a day up or down, or
   switch order, and the plan is rebuilt from today with your history kept;
 - shows your streak on Today and celebrates each finished book.
+- shows a **verse of the day** (King James Version, public domain) on Today;
+- has **Notes for today** under the reading, saved as you type and synced
+  with your other devices; past notes are listed on the Progress page;
+- offers a **Share** button when you finish a book, which makes a picture to
+  send to friends (or saves it, where the browser can't share files);
+- has a **Daily reminder** in Settings: "Add to my calendar" downloads a
+  repeating calendar event that alerts you even when Lamp is closed, and an
+  optional notification from Lamp itself if today's reading isn't done.
 
 ## The original plan (the author's own)
 

@@ -32,6 +32,14 @@
       var t = Math.max(ta, tb);
       if (t) stamps[id] = t;
     });
+    // Notes: one per day; the most recently edited copy wins.
+    var notes = {};
+    [a.notes || {}, b.notes || {}].forEach(function (m) {
+      Object.keys(m).forEach(function (d) {
+        var n = m[d];
+        if (n && (!notes[d] || (n.at || 0) > (notes[d].at || 0))) notes[d] = { text: String(n.text || ''), at: n.at || 0 };
+      });
+    });
     var aSet = a.settingsAt || 0, bSet = b.settingsAt || 0;
     var newer = bSet > aSet ? b : a;
     return {
@@ -40,6 +48,7 @@
       setup: !!(a.setup || b.setup),
       read: read,
       stamps: stamps,
+      notes: notes,
       settings: Object.assign({}, newer.settings),
       settingsAt: Math.max(aSet, bSet)
     };
@@ -53,7 +62,9 @@
       Object.keys(x.stamps || {}).sort().forEach(function (k) { st[k] = x.stamps[k]; });
       var s = {};
       Object.keys(x.settings || {}).sort().forEach(function (k) { s[k] = x.settings[k]; });
-      return JSON.stringify([r, st, s, x.settingsAt || 0]);
+      var nt = {};
+      Object.keys(x.notes || {}).sort().forEach(function (k) { nt[k] = [x.notes[k].text, x.notes[k].at]; });
+      return JSON.stringify([r, st, s, x.settingsAt || 0, nt]);
     }
     return norm(a) === norm(b);
   }
@@ -98,7 +109,7 @@
 
   function payload(data) {
     return JSON.stringify({ app: 'lamp-bible-tracker', savedAt: new Date().toISOString(), version: 1,
-      seed: data.seed, setup: data.setup !== false, settings: data.settings, settingsAt: data.settingsAt || 0, read: data.read, stamps: data.stamps || {} });
+      seed: data.seed, setup: data.setup !== false, settings: data.settings, settingsAt: data.settingsAt || 0, read: data.read, stamps: data.stamps || {}, notes: data.notes || {} });
   }
 
   function createGist(token, data) {

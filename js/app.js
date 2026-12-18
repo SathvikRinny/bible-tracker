@@ -7,7 +7,7 @@
   var S = window.Schedule;
   var D = S.dates;
 
-  var APP_VERSION = '10';
+  var APP_VERSION = '11';
   var STORE_KEY = 'lamp.bible-tracker.v1';
   var DEFAULTS = { dailyTarget: 50, startDate: '2026-11-10', targetEnd: '2026-11-29', hardEnd: '2026-12-05', planType: 'lamp' };
   var MIN_PER_CHAPTER = 4;   // average reading time, used for estimates
@@ -34,7 +34,7 @@
 
   /* A brand-new device starts empty and shows the setup screen. */
   function seed() {
-    return { version: 1, seed: 4, setup: false, read: {}, stamps: {}, settings: Object.assign({}, DEFAULTS), settingsAt: 0 };
+    return { version: 1, seed: 4, setup: false, read: {}, stamps: {}, notes: {}, settings: Object.assign({}, DEFAULTS), settingsAt: 0 };
   }
 
   function sanitize(obj) {
@@ -68,7 +68,13 @@
     var settingsAt = Number(obj.settingsAt);
     // Saves made before the setup screen existed belong to someone already reading.
     var setup = obj.setup !== false;
-    return { version: 1, seed: 4, setup: setup, read: read, stamps: stamps, settings: s, settingsAt: isFinite(settingsAt) && settingsAt > 0 ? settingsAt : 0 };
+    // Notes: one per day, { text, at }. An empty text is kept so a deletion syncs.
+    var notes = {};
+    Object.keys(obj.notes || {}).forEach(function (d) {
+      var x = obj.notes[d];
+      if (D.isDate(d) && x && typeof x.text === 'string') notes[d] = { text: x.text.slice(0, 5000), at: Number(x.at) || 0 };
+    });
+    return { version: 1, seed: 4, setup: setup, read: read, stamps: stamps, notes: notes, settings: s, settingsAt: isFinite(settingsAt) && settingsAt > 0 ? settingsAt : 0 };
   }
 
   function load() {
@@ -161,6 +167,7 @@
     book: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5C7 4 10 4 12 6c2-2 5-2 8-.5V19c-3-1.5-6-1.5-8 .5-2-2-5-2-8-.5V5.5Z"/><path d="M12 6v13.5"/></svg>',
     back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
     flame: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.2 1-3.7 2.2-4.8.2 1.6 1 2.6 2 3C10.6 8.6 11 5.6 12 3Z"/></svg>',
+    bell: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15L6 16Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>',
     clock: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
     close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
     lamp: '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 4c3 4 5 6.5 5 9.5a5 5 0 0 1-10 0C11 10.5 13 8 16 4Z" fill="currentColor"/><path d="M4 21c4-1.5 8-1.5 12 1 4-2.5 8-2.5 12-1v6c-4-1.5-8-1.5-12 1-4-2.5-8-2.5-12-1v-6Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>'
@@ -254,6 +261,12 @@
 
     html += noticeFor(p);
 
+    var verse = window.LampVerses && LampVerses.forDate(p.today);
+    if (verse) {
+      html += '<figure class="verse"><span class="verse-label">Verse of the day</span><blockquote>' + esc(verse.text) + '</blockquote>' +
+        '<figcaption>' + esc(verse.ref) + ' <span>' + esc(LampVerses.translation) + '</span></figcaption></figure>';
+    }
+
     if (p.status === 'complete') {
       html += '<section class="card celebrate">' + ICON.lamp +
         '<h2 class="card-title">The whole Bible, read</h2><p class="muted">All ' + n(p.total) +
@@ -333,6 +346,8 @@
         '<div class="btn-row"><button type="button" class="btn" data-action="go-pace">Read more every day</button></div></section>';
     }
 
+    html += noteCard(p.today, t.chapters);
+
     var next = p.upcoming.slice(0, 3);
     if (next.length) {
       html += '<section class="card next-up" aria-labelledby="nextTitle"><div class="card-head"><h2 class="section-title" id="nextTitle">Coming up</h2>' +
@@ -343,6 +358,44 @@
         '<button type="button" class="btn ghost pace-link" data-action="go-pace">Change pace</button></section>';
     }
     return html;
+  }
+
+  /* ---------------- Notes ---------------- */
+  function noteCard(date, ids) {
+    var note = state.notes[date];
+    return '<section class="card notes" aria-labelledby="notesTitle"><div class="card-head"><h2 class="section-title" id="notesTitle">Notes for today</h2>' +
+      '<span class="note-status muted small" id="noteStatus" aria-live="polite">' + (note && note.text ? 'Saved' : '') + '</span></div>' +
+      '<label class="visually-hidden" for="noteText">Your notes for ' + esc(long(date)) + '</label>' +
+      '<textarea id="noteText" data-date="' + date + '" rows="3" maxlength="5000" placeholder="What stood out to you? A verse, a question, a prayer…">' + esc(note ? note.text : '') + '</textarea>' +
+      '<p class="muted small">Saved as you type' + (syncCfg ? ' and synced to your devices.' : ' on this device.') + ' Past notes are on the Progress page.</p></section>';
+  }
+
+  var noteTimer = null;
+  function saveNoteSoon(el) {
+    var date = el.getAttribute('data-date');
+    var status = document.getElementById('noteStatus');
+    if (status) status.textContent = 'Saving…';
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(function () {
+      state.notes[date] = { text: el.value.slice(0, 5000), at: Date.now() };
+      save(); schedulePush();
+      if (status) status.textContent = el.value ? 'Saved' : '';
+    }, 500);
+  }
+
+  function notesList() {
+    var dates = Object.keys(state.notes).filter(function (d) { return state.notes[d].text.trim(); }).sort().reverse();
+    if (!dates.length) {
+      return '<section class="card settings-stack"><h2 class="section-title">Your notes</h2>' +
+        '<p class="muted small">Notes you write under today’s reading will appear here, newest first.</p></section>';
+    }
+    var byDate = {};
+    BD.order.forEach(function (id) { var v = state.read[id]; if (v && v !== 'pre') (byDate[v] = byDate[v] || []).push(id); });
+    return '<section class="card settings-stack" aria-labelledby="notesListTitle"><h2 class="section-title" id="notesListTitle">Your notes</h2>' +
+      '<div class="note-list">' + dates.slice(0, 30).map(function (d) {
+        return '<article class="note-item"><p class="note-date"><b>' + esc(long(d)) + '</b>' + (byDate[d] ? ' <span class="muted">' + esc(ranges(byDate[d])) + '</span>' : '') + '</p>' +
+          '<p class="note-text">' + esc(state.notes[d].text) + '</p></article>';
+      }).join('') + '</div></section>';
   }
 
   function viewProgress(p) {
@@ -385,6 +438,7 @@
       '<p class="muted small">Best: ' + plural(st.best, 'day') + '</p></div>' +
       '<div class="week" aria-label="Last seven days">' + week + '</div>' +
       '<p class="muted small" style="margin-top:14px">A filled circle means you read at least ' + p.base + ' chapters that day.</p></section>';
+    html += notesList();
     return html;
   }
 
@@ -515,6 +569,7 @@
     var html = '<div class="page-head"><p class="eyebrow">Your plan</p><h1 class="page-title">Settings</h1></div>';
     if (!storageOk) html += notice('bad', 'Progress can’t be saved in this browser', 'Storage is blocked (private mode or site data turned off). Use Export to keep a copy of your progress.');
     html += paceCard();
+    html += reminderCard();
     html += '<details class="card advanced"' + (settingsError ? ' open' : '') + '><summary class="section-title">Set exact dates</summary><form class="form" id="settingsForm" novalidate>' +
       '<div class="field"><label for="dailyTarget">Daily target</label><input id="dailyTarget" name="dailyTarget" type="number" inputmode="numeric" min="1" max="' + BD.total + '" value="' + s.dailyTarget + '">' +
       '<span class="hint">Chapters per day. The app raises it automatically only when the hard limit would be missed.</span></div>' +
@@ -563,7 +618,11 @@
     var changedRoute = r !== currentRoute;
     if (changedRoute) paceDraft = null;
 
+    // Keep what the reader is typing in the notes box if a sync redraws the page.
+    var typing = active && active.id === 'noteText' ? { v: active.value, a: active.selectionStart, b: active.selectionEnd } : null;
     view.innerHTML = !state.setup && r !== 'prefs' ? viewSetup() : ROUTES[r](p);
+    var nt = typing && document.getElementById('noteText');
+    if (nt) { nt.value = typing.v; nt.focus({ preventScroll: true }); nt.setSelectionRange(typing.a, typing.b); }
     view.classList.toggle('enter', changedRoute);
     currentRoute = r;
 
@@ -588,14 +647,20 @@
 
   /* ---------------- Toast with undo ---------------- */
   var toastTimer = null, undoFn = null;
+  // `undo` is a function (shows Undo), or { label, fn } for another action.
   function toast(msg, undo) {
     var el = document.getElementById('toast');
-    undoFn = undo || null;
+    // While the book sheet is open the rest of the page is inert, so show the toast inside it.
+    var dlg = document.getElementById('bookDialog');
+    var host = dlg && dlg.open ? dlg : document.body;
+    if (el.parentNode !== host) host.appendChild(el);
+    var label = undo && undo.label ? undo.label : 'Undo';
+    undoFn = undo ? (undo.fn || undo) : null;
     el.classList.remove('party');
-    el.innerHTML = '<span>' + esc(msg) + '</span>' + (undo ? '<button type="button" class="btn" data-action="undo">Undo</button>' : '');
+    el.innerHTML = '<span>' + esc(msg) + '</span>' + (undo ? '<button type="button" class="btn" data-action="undo">' + esc(label) + '</button>' : '');
     el.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { el.hidden = true; undoFn = null; }, 5000);
+    toastTimer = setTimeout(function () { el.hidden = true; undoFn = null; }, undo && undo.label ? 8000 : 5000);
   }
 
   function markMany(ids, msg) {
@@ -610,6 +675,8 @@
       Object.keys(before).forEach(function (id) { setRead(id, null); });
       commit();
     });
+    // A finished book gets its own moment once the undo window has passed.
+    if (done.length) setTimeout(function () { if (finishedBooks(Object.keys(before)).length) celebrate(Object.keys(before)); }, 5200);
   }
 
   // Books that the given (just-read) chapters completed.
@@ -627,7 +694,8 @@
     var done = finishedBooks(ids);
     if (!done.length) return;
     var total = BD.books.filter(function (b) { return bookStats(b).done === b.chapters; }).length;
-    toast('You finished ' + done.join(', ') + '! That’s ' + total + ' of 66 books.');
+    var book = done[done.length - 1];
+    toast('You finished ' + done.join(', ') + '! That’s ' + total + ' of 66 books.', { label: 'Share', fn: function () { shareBook(book, total); } });
     var el = document.getElementById('toast');
     el.classList.remove('party'); void el.offsetWidth; el.classList.add('party');
   }
@@ -646,7 +714,7 @@
 
   /* ---------------- Backup ---------------- */
   function backupJSON() {
-    return JSON.stringify({ app: 'lamp-bible-tracker', exportedAt: new Date().toISOString(), version: 1, seed: 4, settings: state.settings, read: state.read }, null, 2);
+    return JSON.stringify({ app: 'lamp-bible-tracker', exportedAt: new Date().toISOString(), version: 1, seed: 4, settings: state.settings, read: state.read, notes: state.notes }, null, 2);
   }
 
   function doExport() {
@@ -683,6 +751,120 @@
     reader.onerror = function () { toast('Couldn’t read that file'); };
     reader.readAsText(file);
   }
+
+  /* ---------------- Share card for a finished book ---------------- */
+  function shareBook(book, total) {
+    var W = 1080, H = 1350;
+    var c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    var g = c.getContext('2d');
+    var bg = g.createLinearGradient(0, 0, W, H);
+    bg.addColorStop(0, '#8A390B'); bg.addColorStop(1, '#C0611F');
+    g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    var glow = g.createRadialGradient(W * .85, H * .1, 0, W * .85, H * .1, 600);
+    glow.addColorStop(0, 'rgba(255,200,120,.45)'); glow.addColorStop(1, 'rgba(255,200,120,0)');
+    g.fillStyle = glow; g.fillRect(0, 0, W, H);
+    // The lamp mark
+    g.save(); g.translate(96, 120); g.scale(4, 4);
+    g.fillStyle = '#FFD48A';
+    g.fill(new Path2D('M16 4c3 4 5 6.5 5 9.5a5 5 0 0 1-10 0C11 10.5 13 8 16 4Z'));
+    g.strokeStyle = '#FFF6EA'; g.lineWidth = 2; g.lineJoin = 'round';
+    g.stroke(new Path2D('M4 21c4-1.5 8-1.5 12 1 4-2.5 8-2.5 12-1v6c-4-1.5-8-1.5-12 1-4-2.5-8-2.5-12-1v-6Z'));
+    g.restore();
+    var serif = '"Fraunces", Georgia, serif', sans = '"Figtree", system-ui, sans-serif';
+    g.fillStyle = 'rgba(255,255,255,.88)';
+    g.font = '600 52px ' + sans;
+    g.fillText('I just finished reading', 96, 560);
+    g.fillStyle = '#FFFFFF';
+    var size = 200;
+    g.font = '600 ' + size + 'px ' + serif;
+    while (g.measureText(book).width > W - 192 && size > 90) { size -= 10; g.font = '600 ' + size + 'px ' + serif; }
+    g.fillText(book, 92, 560 + size * 1.05);
+    g.fillStyle = 'rgba(255,255,255,.88)';
+    g.font = '600 52px ' + sans;
+    g.fillText(total + ' of 66 books of the Bible', 96, 560 + size * 1.05 + 110);
+    // progress dots: one per book
+    for (var i = 0; i < 66; i++) {
+      var x = 96 + (i % 22) * 40, y = H - 300 + Math.floor(i / 22) * 40;
+      g.beginPath(); g.arc(x + 12, y, 12, 0, Math.PI * 2);
+      g.fillStyle = i < total ? '#FFD48A' : 'rgba(255,255,255,.25)'; g.fill();
+    }
+    g.fillStyle = '#FFFFFF'; g.font = '700 44px ' + sans;
+    g.fillText('Lamp', 96, H - 96);
+    g.fillStyle = 'rgba(255,255,255,.8)'; g.font = '500 36px ' + sans;
+    g.fillText('Reading the Bible one day at a time', 230, H - 96);
+    c.toBlob(function (blob) {
+      if (!blob) { toast('Couldn’t make the picture'); return; }
+      var file = new File([blob], 'finished-' + book.toLowerCase().replace(/\s+/g, '-') + '.png', { type: 'image/png' });
+      var text = 'I just finished reading ' + book + ', ' + total + ' of 66 books of the Bible.';
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        navigator.share({ files: [file], text: text }).catch(function () {});
+      } else {
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = file.name;
+        (document.querySelector("dialog[open]") || document.body).appendChild(a); a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+        toast('Picture saved. Share it from your downloads.');
+      }
+    }, 'image/png');
+  }
+
+  /* ---------------- Daily reminder ---------------- */
+  // Kept on this device only (each device can remind at its own time).
+  var REMIND_KEY = 'lamp.reminder.v1';
+  var reminder = (function () {
+    try { var r = JSON.parse(localStorage.getItem(REMIND_KEY) || 'null'); if (r && /^\d\d:\d\d$/.test(r.time)) return r; } catch (e) {}
+    return { time: '07:00', notify: false, last: '' };
+  })();
+  function saveReminder() { try { localStorage.setItem(REMIND_KEY, JSON.stringify(reminder)); } catch (e) {} }
+
+  function reminderCard() {
+    var canNotify = 'Notification' in window;
+    var denied = canNotify && Notification.permission === 'denied';
+    return '<section class="card settings-stack" id="reminder" aria-labelledby="remTitle"><h2 class="section-title" id="remTitle">Daily reminder</h2>' +
+      '<p class="muted small">Pick a time and add a daily reminder to your phone’s calendar. It alerts you even when Lamp is closed.</p>' +
+      '<div class="field"><label for="remTime">Remind me at</label><input id="remTime" type="time" value="' + reminder.time + '"></div>' +
+      '<div class="btn-row"><button type="button" class="btn primary" data-action="rem-calendar">' + ICON.bell + 'Add to my calendar</button></div>' +
+      (canNotify ? '<label class="check-row"><input type="checkbox" id="remNotify"' + (reminder.notify && !denied ? ' checked' : '') + (denied ? ' disabled' : '') + '>' +
+        '<span>Also notify me from Lamp if today’s reading isn’t done' +
+        '<span class="muted small">' + (denied ? 'Notifications are blocked for this site in your browser settings.' : 'Works while Lamp is open or in the background.') + '</span></span></label>' : '') +
+      '</section>';
+  }
+
+  function icsFile() {
+    var t = reminder.time.replace(':', '');
+    var now = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+    var url = location.origin + location.pathname;
+    return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Lamp//Daily reading reminder//EN', 'CALSCALE:GREGORIAN',
+      'BEGIN:VEVENT', 'UID:lamp-reading-' + Date.now() + '@lamp', 'DTSTAMP:' + now,
+      'DTSTART:' + todayStr().replace(/-/g, '') + 'T' + t + '00', 'DURATION:PT20M', 'RRULE:FREQ=DAILY',
+      'SUMMARY:Bible reading', 'DESCRIPTION:Today’s reading is waiting in Lamp: ' + url, 'URL:' + url,
+      'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Time for today’s Bible reading', 'TRIGGER:PT0M', 'END:VALARM',
+      'END:VEVENT', 'END:VCALENDAR'].join('\r\n') + '\r\n';
+  }
+
+  function checkReminder() {
+    if (!reminder.notify || !('Notification' in window) || Notification.permission !== 'granted' || !state.setup) return;
+    var now = new Date();
+    var hhmm = (now.getHours() < 10 ? '0' : '') + now.getHours() + ':' + (now.getMinutes() < 10 ? '0' : '') + now.getMinutes();
+    var today = todayStr();
+    if (hhmm < reminder.time || reminder.last === today) return;
+    var p = plan();
+    if (!p.todayEntry || readCount(p.todayEntry.chapters) === p.todayEntry.chapters.length) return;
+    reminder.last = today; saveReminder();
+    var body = ranges(p.todayEntry.chapters);
+    var opts = { body: body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'lamp-reading' };
+    var plain = function () { try { new Notification('Time for today’s reading', opts); } catch (e) {} };
+    // Phones need the service worker to show a notification; fall back if it isn't running.
+    var ready = navigator.serviceWorker && navigator.serviceWorker.ready;
+    if (!ready) { plain(); return; }
+    var timeout = new Promise(function (res) { setTimeout(function () { res(null); }, 2000); });
+    Promise.race([ready, timeout]).then(function (reg) {
+      if (reg && reg.showNotification) return reg.showNotification('Time for today’s reading', opts);
+      plain();
+    }).catch(plain);
+  }
+  setInterval(checkReminder, 60000);
 
   /* ---------------- Events ---------------- */
   document.addEventListener('click', function (e) {
@@ -754,6 +936,14 @@
         var cur = Math.round(Number(pin.value)) || state.settings.dailyTarget;
         pin.value = a === 'pace-set' ? act.getAttribute('data-n') : Math.max(1, Math.min(BD.total, cur + Number(act.getAttribute('data-step'))));
         readPaceForm();
+        break;
+      case 'rem-calendar':
+        var blob = new Blob([icsFile()], { type: 'text/calendar' });
+        var link = document.createElement('a');
+        link.href = URL.createObjectURL(blob); link.download = 'lamp-reading-reminder.ics';
+        (document.querySelector("dialog[open]") || document.body).appendChild(link); link.click();
+        setTimeout(function () { URL.revokeObjectURL(link.href); link.remove(); }, 1000);
+        toast('Open the downloaded file to add the reminder to your calendar.');
         break;
       case 'go-pace':
         location.hash = '#prefs';
@@ -891,6 +1081,7 @@
   }
   document.addEventListener('input', function (e) {
     if (!e.target.closest) return;
+    if (e.target.id === 'noteText') { saveNoteSoon(e.target); return; }
     if (e.target.closest('#setupForm')) readSetupForm();
     if (e.target.closest('#paceForm')) readPaceForm();
   });
@@ -963,6 +1154,17 @@
   document.addEventListener('change', function (e) {
     if (e.target.closest && e.target.closest('#setupForm')) { readSetupForm(); return; }
     if (e.target.closest && e.target.closest('#paceForm')) { readPaceForm(); return; }
+    if (e.target.id === 'remTime' && /^\d\d:\d\d$/.test(e.target.value)) { reminder.time = e.target.value; reminder.last = ''; saveReminder(); return; }
+    if (e.target.id === 'remNotify') {
+      var box = e.target;
+      if (!box.checked) { reminder.notify = false; saveReminder(); return; }
+      Notification.requestPermission().then(function (res) {
+        reminder.notify = res === 'granted'; saveReminder();
+        if (res !== 'granted') { box.checked = false; toast('Notifications weren’t allowed. Use the calendar reminder instead.'); render(); }
+        else { toast('Lamp will remind you at ' + reminder.time + ' if today’s reading isn’t done.'); checkReminder(); }
+      });
+      return;
+    }
     if (e.target.id === 'importFile' && e.target.files && e.target.files[0]) {
       doImport(e.target.files[0]);
       e.target.value = '';
@@ -991,7 +1193,7 @@
     var t = todayStr();
     if (t !== lastToday) { lastToday = t; expanded = {}; render(); }
   }
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) checkDay(); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) { checkDay(); checkReminder(); } });
   setInterval(checkDay, 60000);
 
   // Keep tabs in sync if the app is open in two windows.
